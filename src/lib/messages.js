@@ -5,6 +5,7 @@
 export const MSG = {
   // status / lifecycle
   GET_STATE: 'get-state', // -> { locked, configured, strategy, idleTimeoutSec }
+  GET_LANGUAGE: 'get-language', // -> { language }
   UNLOCK: 'unlock', // { password } -> { ok }
   QUICK_UNLOCK: 'quick-unlock', // reuse the trusted session-derived key; no password
   CREATE_VAULT: 'create-vault', // { password, passwordConfirmation, name } -> create + upload without overwrite
@@ -73,4 +74,4 @@ export const CREDENTIAL_STORAGE = {
 
 export const DEFAULT_IDLE_TIMEOUT_SEC = 15 * 60; // 15 minutes
 
-/** @typedef {{ url:string, webdavUser?:string, kdbxPath:string, keyfilePath?:string, strategy:string, credentialStorage:'session'|'local', idleTimeoutSec:number, autoSubmit:boolean, autoFillSingleTotp:boolean }} Config */
+/** @typedef {{ url:string, webdavUser?:string, kdbxPath:string, keyfilePath?:string, strategy:string, credentialStorage:'session'|'local', idleTimeoutSec:number, autoSubmit:boolean, autoFillSingleTotp:boolean, language:'zh-CN'|'en' }} Config */

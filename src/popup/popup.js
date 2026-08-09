@@ -5,8 +5,12 @@ import { lockedViewModel, unlockInputModel } from '../lib/popup-state.js';
 import { canonicalPageUrl, matchesEntryUrl } from '../lib/url-match.js';
 import { DEFAULT_SYMBOLS, estimatePasswordStrength, generatePassword } from '../lib/password-generator.js';
 import { addPasswordHistoryEntry, normalizePasswordHistory } from '../lib/password-history.js';
+import { getLanguage, localizeStaticDocument, setLanguage, tr } from '../lib/i18n.js';
 
 const $ = (s) => document.querySelector(s);
+const standaloneUnlock = new URLSearchParams(location.search).get('standalone') === 'unlock';
+
+if (standaloneUnlock) document.documentElement.classList.add('standalone-unlock');
 
 let state = { locked: true, hasWebdavAuth: false, configured: false };
 let stateReady = false;
@@ -21,6 +25,7 @@ const COLLAPSED_GROUPS_KEY = 'passdav:collapsed-groups';
 const PASSWORD_GENERATOR_OPTIONS_KEY = 'passdav:password-generator-options';
 const PASSWORD_HISTORY_KEY = 'passdav:generated-password-history';
 const UNLOCK_TIMING_DISPLAY_MS = 1200;
+const VISIBLE_ENTRY_LIMIT = 5;
 const DEFAULT_GENERATOR_OPTIONS = Object.freeze({
   length: 16,
   lowercase: true,
@@ -43,6 +48,9 @@ chrome.runtime.onMessage.addListener((message) => {
 init();
 
 async function init() {
+  const languageResult = await send(MSG.GET_LANGUAGE);
+  setLanguage(languageResult?.data?.language);
+  localizeStaticDocument();
   $('#open-options').addEventListener('click', openOptions);
   $('#open-new-entry').addEventListener('click', openNewEntryWindow);
   $('#open-password-generator').addEventListener('click', togglePasswordGenerator);
@@ -103,7 +111,7 @@ async function refresh() {
   $('#lock-btn').hidden = state.locked;
   $('#open-new-entry').hidden = state.locked;
   $('#open-new-entry').disabled = state.readOnly;
-  $('#open-new-entry').title = state.readOnly ? 'New entries are unavailable in a read-only session' : 'New entry';
+  $('#open-new-entry').title = tr(state.readOnly ? 'New entries are unavailable in a read-only session' : 'New entry');
   renderPopupView();
   updateUnlockMode();
   const unlockedStatus = $('#unlocked-status');
@@ -157,7 +165,7 @@ function renderPopupView() {
   $('#unlocked-view').hidden = passwordGeneratorOpen || state.locked;
   const button = $('#open-password-generator');
   button.setAttribute('aria-pressed', String(passwordGeneratorOpen));
-  button.title = passwordGeneratorOpen ? 'Close password generator' : 'Password generator';
+  button.title = tr(passwordGeneratorOpen ? 'Close password generator' : 'Password generator');
   button.setAttribute('aria-label', button.title);
 }
 
@@ -262,9 +270,12 @@ function renderPasswordStrength(options) {
   const bar = $('#generator-strength-bar');
   bar.style.width = `${strength.score}%`;
   bar.dataset.level = strength.level;
-  $('#generator-strength-label').textContent = strength.label;
+  $('#generator-strength-label').textContent = tr(strength.label);
   meter.setAttribute('aria-valuenow', String(strength.score));
-  meter.setAttribute('aria-valuetext', `${strength.label}, ${Math.round(strength.entropyBits)} bits`);
+  meter.setAttribute('aria-valuetext', tr('passwordStrengthBits', {
+    strength: tr(strength.label),
+    bits: Math.round(strength.entropyBits),
+  }));
 }
 
 function persistGeneratorOptions() {
@@ -302,7 +313,7 @@ async function togglePasswordHistory() {
   section.hidden = !opening;
   const button = $('#toggle-password-history');
   button.setAttribute('aria-pressed', String(opening));
-  button.setAttribute('aria-label', opening ? 'Hide recently copied passwords' : 'Show recently copied passwords');
+  button.setAttribute('aria-label', tr(opening ? 'Hide recently copied passwords' : 'Show recently copied passwords'));
   if (!opening) return;
 
   let history = [];
@@ -319,7 +330,7 @@ async function togglePasswordHistory() {
 function closePasswordHistory() {
   $('#generator-history').hidden = true;
   $('#toggle-password-history').setAttribute('aria-pressed', 'false');
-  $('#toggle-password-history').setAttribute('aria-label', 'Show recently copied passwords');
+  $('#toggle-password-history').setAttribute('aria-label', tr('Show recently copied passwords'));
   $('#generator-history-list').replaceChildren();
 }
 
@@ -329,7 +340,7 @@ function renderPasswordHistory(history) {
   if (!history.length) {
     const empty = document.createElement('li');
     empty.className = 'generator-history-empty';
-    empty.textContent = 'No recently copied passwords.';
+    empty.textContent = tr('No recently copied passwords.');
     list.appendChild(empty);
     return;
   }
@@ -341,7 +352,7 @@ function renderPasswordHistory(history) {
     meta.className = 'generator-history-meta';
     meta.textContent = passwordHistoryTimestamp(item.copiedAt);
     meta.dateTime = new Date(item.copiedAt).toISOString();
-    meta.title = new Date(item.copiedAt).toLocaleString();
+    meta.title = new Date(item.copiedAt).toLocaleString(getLanguage());
     const value = document.createElement('span');
     value.className = 'generator-history-password';
     const masked = '••••••••';
@@ -350,22 +361,22 @@ function renderPasswordHistory(history) {
     const reveal = document.createElement('button');
     reveal.type = 'button';
     reveal.className = 'generator-history-action';
-    reveal.title = 'Show password';
-    reveal.setAttribute('aria-label', 'Show password');
+    reveal.title = tr('Show password');
+    reveal.setAttribute('aria-label', tr('Show password'));
     reveal.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>';
     reveal.addEventListener('click', () => {
       const showing = reveal.getAttribute('aria-pressed') === 'true';
       value.firstChild.textContent = showing ? masked : item.password;
       reveal.setAttribute('aria-pressed', String(!showing));
-      reveal.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+      reveal.setAttribute('aria-label', tr(showing ? 'Show password' : 'Hide password'));
       reveal.title = reveal.getAttribute('aria-label');
     });
 
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'generator-history-action';
-    copy.title = 'Copy password';
-    copy.setAttribute('aria-label', 'Copy password');
+    copy.title = tr('Copy password');
+    copy.setAttribute('aria-label', tr('Copy password'));
     copy.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
     copy.addEventListener('click', async () => {
       try {
@@ -454,15 +465,23 @@ async function onUnlock(e) {
     const timings = res?.data?.timings;
     $('#kdbx-pass').value = '';
     await refresh();
-    if (new URLSearchParams(location.search).get('standalone') === 'unlock') {
+    if (standaloneUnlock) {
       window.close();
       return;
     }
     const timingText = Number.isFinite(Number(timings?.localReadyMs))
-      ? `Ready ${formatCompactDuration(timings.localReadyMs)} · Sync ${formatCompactDuration(timings?.totalMs)} · Decrypt ${formatCompactDuration(timings?.argon2Ms)}`
+      ? tr('localReadyTiming', {
+        ready: formatCompactDuration(timings.localReadyMs),
+        sync: formatCompactDuration(timings?.totalMs),
+        decrypt: formatCompactDuration(timings?.argon2Ms),
+      })
       : quickUnlock
-        ? `Quick ${formatCompactDuration(timings?.totalMs)}`
-        : `Total ${formatCompactDuration(timings?.totalMs)} · Decrypt ${formatCompactDuration(timings?.argon2Ms)} · Sync ${formatCompactDuration(timings?.webdavMs)}`;
+        ? tr('quickUnlockTiming', { total: formatCompactDuration(timings?.totalMs) })
+        : tr('unlockTiming', {
+          total: formatCompactDuration(timings?.totalMs),
+          decrypt: formatCompactDuration(timings?.argon2Ms),
+          sync: formatCompactDuration(timings?.webdavMs),
+        });
     showTimingStatus(timingText, UNLOCK_TIMING_DISPLAY_MS);
   } catch (error) {
     if (attemptId !== unlockAttemptId) return;
@@ -478,9 +497,12 @@ async function onUnlock(e) {
 function updateUnlockMode() {
   const model = unlockInputModel(state);
   const button = $('#unlock-submit');
-  if (!button.disabled) button.textContent = model.button;
-  $('#unlock-label').textContent = model.label;
-  $('#kdbx-pass').placeholder = model.placeholder;
+  if (!button.disabled) {
+    button.textContent = tr(model.button);
+    button.removeAttribute('title');
+  }
+  $('#unlock-label').textContent = tr(model.label);
+  $('#kdbx-pass').placeholder = tr(model.placeholder);
 }
 
 async function revealLocalVault(message) {
@@ -492,7 +514,7 @@ async function revealLocalVault(message) {
   if (!unlockRequestPending) return;
   if (state.locked) return;
   $('#kdbx-pass').value = '';
-  showTimingStatus(`Ready ${formatCompactDuration(message.localReadyMs)} · Syncing…`);
+  showTimingStatus(tr('localReadySyncing', { ready: formatCompactDuration(message.localReadyMs) }));
 }
 
 function showTimingStatus(text, hideAfterMs = 0) {
@@ -515,7 +537,7 @@ function showTimingStatus(text, hideAfterMs = 0) {
 }
 
 function showError(message) {
-  $('#err').textContent = message;
+  $('#err').textContent = tr(message);
   $('#err').hidden = false;
 }
 
@@ -525,7 +547,22 @@ function hideError() {
 }
 
 function showLockedNotice(message, tone = 'info', showSettings = false) {
+  message = tr(message);
   const notice = $('#locked-notice');
+  const unlockForm = $('#unlock-form');
+  const unlockButton = $('#unlock-submit');
+  const showProgressInButton = !showSettings
+    && tone !== 'error'
+    && !unlockForm.hidden
+    && unlockButton.disabled;
+  if (showProgressInButton) {
+    notice.hidden = true;
+    $('#status-line').textContent = '';
+    $('#setup-action').hidden = true;
+    unlockButton.textContent = message;
+    unlockButton.title = message;
+    return;
+  }
   $('#status-line').textContent = message;
   $('#setup-action').hidden = !showSettings;
   notice.dataset.tone = tone;
@@ -538,6 +575,7 @@ function hideLockedNotice() {
   $('#status-line').textContent = '';
   $('#setup-action').hidden = true;
   delete notice.dataset.tone;
+  $('#unlock-submit').removeAttribute('title');
 }
 
 async function redetectFields() {
@@ -561,15 +599,16 @@ function renderList(entries) {
   $('#entry-list-context').hidden = !showingAllForUnmatchedSite;
 
   const ul = $('#entry-list');
+  ul.style.removeProperty('max-height');
   ul.innerHTML = '';
   if (!groups.length) {
     const empty = document.createElement('li');
     empty.className = 'entry-list-empty';
-    empty.textContent = searching
+    empty.textContent = tr(searching
       ? 'No entries match your search.'
       : activePageUrl
         ? 'No entries match this site.'
-        : 'No entries in this Vault.';
+        : 'No entries in this Vault.');
     ul.appendChild(empty);
     return;
   }
@@ -590,6 +629,22 @@ function renderList(entries) {
     ul.appendChild(heading);
     for (const e of group.entries) appendEntryRow(ul, e, collapsed);
   }
+  sizeEntryListToVisibleRows(ul);
+}
+
+function sizeEntryListToVisibleRows(list) {
+  const rows = [...list.querySelectorAll('.entry-row:not([hidden])')];
+  if (rows.length <= VISIBLE_ENTRY_LIMIT) {
+    list.style.maxHeight = 'none';
+    return;
+  }
+
+  // Group headings live in the same scroll area. Measure through the fifth
+  // credential row so headings never turn a five-row page into four-and-a-half.
+  list.style.maxHeight = 'none';
+  const listTop = list.getBoundingClientRect().top;
+  const fifthRowBottom = rows[VISIBLE_ENTRY_LIMIT - 1].getBoundingClientRect().bottom;
+  list.style.maxHeight = `${Math.ceil(fifthRowBottom - listTop)}px`;
 }
 
 function entryMatchesPage(entry, pageUrl) {
@@ -631,22 +686,22 @@ function appendEntryRow(ul, e, collapsed = false) {
     const main = document.createElement('div');
     main.className = 'entry-main';
     main.innerHTML = '<span class="entry-title"></span>';
-    main.querySelector('.entry-title').textContent = e.title || '(untitled)';
+    main.querySelector('.entry-title').textContent = e.title || tr('untitled');
     const username = document.createElement('button');
     username.type = 'button';
     username.className = 'entry-user';
     username.textContent = e.username || '';
     username.disabled = !e.username;
     if (e.username) {
-      username.title = 'Copy username';
-      username.setAttribute('aria-label', `Copy username ${e.username}`);
+      username.title = tr('Copy username');
+      username.setAttribute('aria-label', tr('copyUsername', { username: e.username }));
       username.addEventListener('click', () => copyUsername(e.username, username));
     }
     main.appendChild(username);
     identity.tabIndex = 0;
     identity.setAttribute('role', 'button');
-    identity.setAttribute('aria-label', `Fill ${e.title || 'entry'}`);
-    identity.title = 'Fill this login';
+    identity.setAttribute('aria-label', tr('fillEntry', { title: e.title || tr('entry') }));
+    identity.title = tr('Fill this login');
     identity.addEventListener('click', (event) => {
       if (event.target.closest('button')) return;
       void fillEntryFromPopup(e.id);
@@ -662,22 +717,22 @@ function appendEntryRow(ul, e, collapsed = false) {
       const t = document.createElement('button');
       t.className = 'ghost totp-button';
       t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>';
-      t.title = 'Copy TOTP code';
-      t.setAttribute('aria-label', 'Copy TOTP code');
+      t.title = tr('Copy TOTP code');
+      t.setAttribute('aria-label', tr('Copy TOTP code'));
       t.addEventListener('click', () => copyTotp(e.id, t));
       actions.appendChild(t);
     }
     const editEntry = document.createElement('button');
     editEntry.className = 'ghost entry-edit-button';
-    editEntry.title = 'Edit entry';
-    editEntry.setAttribute('aria-label', `Edit ${e.title || 'entry'}`);
+    editEntry.title = tr('Edit entry');
+    editEntry.setAttribute('aria-label', tr('editEntry', { title: e.title || tr('entry') }));
     editEntry.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>';
     editEntry.addEventListener('click', () => openEntryEditorWindow(e.id));
     actions.appendChild(editEntry);
     const copy = document.createElement('button');
     copy.className = 'ghost copy-button';
-    copy.title = 'Copy password';
-    copy.setAttribute('aria-label', 'Copy password');
+    copy.title = tr('Copy password');
+    copy.setAttribute('aria-label', tr('Copy password'));
     copy.innerHTML = '<svg viewBox="0 0 1792 1792" aria-hidden="true"><path d="M1664 1632V544c0-17-15-32-32-32H544c-17 0-32 15-32 32v1088c0 17 15 32 32 32h1088c17 0 32-15 32-32zm128-1088v1088c0 88-72 160-160 160H544c-88 0-160-72-160-160V544c0-88 72-160 160-160h1088c88 0 160 72 160 160zm-384-384v160h-128V160c0-17-15-32-32-32H160c-17 0-32 15-32 32v1088c0 17 15 32 32 32h160v128H160c-88 0-160-72-160-160V160C0 72 72 0 160 0h1088c88 0 160 72 160 160z"/></svg>';
     copy.addEventListener('click', () => copyPassword(e.id, copy));
     actions.appendChild(copy);
@@ -850,7 +905,7 @@ function flash(btn, message, duration = 1500, tone = 'success') {
 function showPopupToast(message, tone = 'success', duration = 1600) {
   if (popupToastTimer) clearTimeout(popupToastTimer);
   const toast = $('#popup-toast');
-  toast.textContent = message;
+  toast.textContent = tr(message);
   toast.dataset.tone = tone;
   toast.hidden = false;
   popupToastTimer = setTimeout(() => {

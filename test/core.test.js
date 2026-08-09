@@ -32,6 +32,7 @@ import manifest from '../manifest.config.js';
 import { FIXTURES } from './fixtures.js';
 import * as credentials from '../src/lib/credentials.js';
 import { CREDENTIAL_STORAGE } from '../src/lib/messages.js';
+import { DEFAULT_LANGUAGE, normalizeLanguage, setLanguage, tr } from '../src/lib/i18n.js';
 import { indexedDB as fakeIndexedDB } from 'fake-indexeddb';
 import * as kdbxweb from 'kdbxweb';
 import {
@@ -45,6 +46,18 @@ function readFixture(name) {
   const bytes = Buffer.from(FIXTURES[name], 'base64');
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
+
+test('interface language defaults to Chinese and preserves English as an option', () => {
+  assert.equal(DEFAULT_LANGUAGE, 'zh-CN');
+  assert.equal(normalizeLanguage('unknown'), 'zh-CN');
+  setLanguage('zh-CN');
+  assert.equal(tr('Settings'), '设置');
+  assert.equal(tr('entriesCount', { count: 3 }), '3 个条目');
+  setLanguage('en');
+  assert.equal(tr('Settings'), 'Settings');
+  assert.equal(tr('entriesCount', { count: 3 }), '3 entries');
+  setLanguage(DEFAULT_LANGUAGE);
+});
 
 test('extension CSP permits packaged WebAssembly without permitting JavaScript eval', () => {
   const csp = manifest.content_security_policy.extension_pages;
@@ -768,6 +781,7 @@ test('WebDAV credentials can stay session-only or migrate to persistent extensio
   assert.deepEqual(local['passdav:cred'], { user: 'alice', pass: 'secret' });
   assert.equal(session['passdav:session-cred'], undefined);
   assert.deepEqual(await credentials.getWebdavAuth(), { user: 'alice', pass: 'secret' });
+
 });
 
 test('encrypted Vault backups retain the newest five and support read/delete', async (t) => {

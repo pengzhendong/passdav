@@ -1,4 +1,5 @@
 import { MSG } from '../lib/messages.js';
+import { getLanguage, localizeStaticDocument, setLanguage, tr } from '../lib/i18n.js';
 
 const $ = (selector) => document.querySelector(selector);
 const searchParams = new URLSearchParams(location.search);
@@ -15,6 +16,9 @@ const tabScrollPositions = { edit: 0, history: 0, details: 0 };
 init();
 
 async function init() {
+  const languageResult = await send(MSG.GET_LANGUAGE);
+  setLanguage(languageResult?.data?.language);
+  localizeStaticDocument();
   for (const tab of document.querySelectorAll('[role="tab"]')) {
     tab.addEventListener('click', () => activateEditorTab(tab.dataset.tab));
     tab.addEventListener('keydown', onTabKeydown);
@@ -58,7 +62,7 @@ async function init() {
       hasTotp: false,
       totpValue: '',
     };
-    $('#tab-edit').textContent = 'New entry';
+    $('#tab-edit').textContent = tr('New entry');
     $('#tab-history').hidden = true;
     $('#tab-details').hidden = true;
     $('#delete-entry').hidden = true;
@@ -135,20 +139,20 @@ function onTabKeydown(event) {
 }
 
 function renderEntry(value, groups, attributes, metadata, history) {
-  const title = value.title || '(untitled)';
-  document.title = createMode ? 'PassDav — New entry' : `PassDav — ${title}`;
+  const title = value.title || tr('untitled');
+  document.title = createMode ? tr('PassDav — New entry') : tr('editTitle', { title });
   $('#entry-title').value = value.title || '';
   $('#entry-username').value = value.username || '';
   $('#entry-password').value = '';
   $('#entry-password').placeholder = createMode
-    ? 'Enter or paste a password'
+    ? tr('Enter or paste a password')
     : value.hasPassword
-      ? 'Leave blank to keep the current password'
-      : 'Enter a password, or leave blank';
-  $('#entry-password-label').textContent = createMode ? 'Password' : 'New password';
+      ? tr('Leave blank to keep the current password')
+      : tr('Enter a password, or leave blank');
+  $('#entry-password-label').textContent = tr(createMode ? 'Password' : 'New password');
   $('#entry-password-help').textContent = createMode
-    ? 'The password is sent only to the trusted extension service worker for KDBX encryption.'
-    : 'The current password is never loaded into this window.';
+    ? tr('The password is sent only to the trusted extension service worker for KDBX encryption.')
+    : tr('The current password is never loaded into this window.');
   $('#entry-url').value = value.url || '';
   renderAdditionalUrls(value.additionalUrls || []);
   $('#entry-notes').value = value.notes || '';
@@ -181,20 +185,20 @@ function renderAttachments(attachments) {
     const main = document.createElement('div');
     const name = document.createElement('span');
     name.className = 'attachment-name';
-    name.textContent = attachment.name || '(unnamed)';
+    name.textContent = attachment.name || tr('(unnamed)');
     const size = document.createElement('span');
     size.className = 'attachment-size';
-    size.textContent = Number.isFinite(attachment.size) ? formatBytes(attachment.size) : 'Unknown size';
+    size.textContent = Number.isFinite(attachment.size) ? formatBytes(attachment.size) : tr('Unknown size');
     main.append(name, size);
     const download = document.createElement('button');
     download.type = 'button';
     download.className = 'attachment-action';
-    download.textContent = 'Download';
+    download.textContent = tr('Download');
     download.addEventListener('click', () => downloadAttachment(attachment.name, download));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'attachment-action remove';
-    remove.textContent = 'Remove';
+    remove.textContent = tr('Remove');
     remove.addEventListener('click', () => removeAttachment(attachment.name, remove));
     row.append(main, download, remove);
     list.appendChild(row);
@@ -255,7 +259,7 @@ async function downloadAttachment(name, button) {
 }
 
 async function removeAttachment(name, button) {
-  if (!confirm(`Remove the attachment “${name}”? The current entry will remain available in history.`)) return;
+  if (!confirm(tr('removeAttachment', { name }))) return;
   const restoreControls = lockEditorControls();
   showPanelStatus($('#attachment-status'), 'Removing and syncing…');
   try {
@@ -323,7 +327,7 @@ function createUrlRow(value = '') {
   const remove = document.createElement('button');
   remove.type = 'button';
   remove.className = 'attribute-icon attribute-delete';
-  remove.title = 'Delete URL';
+  remove.title = tr('Delete URL');
   remove.setAttribute('aria-label', remove.title);
   remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg>';
   remove.addEventListener('click', () => {
@@ -358,7 +362,7 @@ function renderHistory(history) {
   if (!history.length) {
     const empty = document.createElement('p');
     empty.className = 'history-empty';
-    empty.textContent = 'No previous revisions.';
+    empty.textContent = tr('No previous revisions.');
     list.appendChild(empty);
     return;
   }
@@ -368,7 +372,7 @@ function renderHistory(history) {
     const summary = document.createElement('div');
     const title = document.createElement('div');
     title.className = 'history-title';
-    title.textContent = revision.title || '(untitled)';
+    title.textContent = revision.title || tr('untitled');
     const meta = document.createElement('div');
     meta.className = 'history-meta';
     meta.textContent = [formatDate(revision.modifiedAt), revision.username, revision.url]
@@ -377,7 +381,7 @@ function renderHistory(history) {
     const restore = document.createElement('button');
     restore.type = 'button';
     restore.className = 'history-restore';
-    restore.textContent = 'Restore';
+    restore.textContent = tr('Restore');
     restore.addEventListener('click', () => restoreHistoryRevision(revision, restore));
     row.append(summary, restore);
     list.appendChild(row);
@@ -385,9 +389,9 @@ function renderHistory(history) {
 }
 
 async function restoreHistoryRevision(revision, button) {
-  const warning = formDirty
-    ? `Discard unsaved edits and restore the revision from ${formatDate(revision.modifiedAt)}?`
-    : `Restore the revision from ${formatDate(revision.modifiedAt)}?`;
+  const warning = tr(formDirty ? 'discardAndRestoreRevision' : 'restoreRevision', {
+    date: formatDate(revision.modifiedAt),
+  });
   if (!confirm(warning)) return;
   const restoreControls = lockEditorControls(document.querySelectorAll('.history-restore'));
   showPanelStatus($('#history-status'), 'Restoring and syncing…');
@@ -408,7 +412,7 @@ async function restoreHistoryRevision(revision, button) {
 }
 
 function showPanelStatus(element, message, kind = 'success') {
-  element.textContent = message;
+  element.textContent = tr(message);
   element.dataset.kind = kind;
   element.hidden = false;
 }
@@ -429,7 +433,7 @@ function renderMetadata(metadata) {
     ['Created', formatDate(metadata.createdAt)],
     ['Modified', formatDate(metadata.modifiedAt)],
     ['Expires', metadata.expires ? formatDate(metadata.expiresAt) : 'Never'],
-    ['History', `${metadata.historyCount || 0} revision${metadata.historyCount === 1 ? '' : 's'}`],
+    ['History', tr('revisionsCount', { count: metadata.historyCount || 0 })],
   ]);
 
   const advancedRows = [
@@ -495,25 +499,30 @@ function renderMetadataRows(list, rows) {
 
 function appendMetadataRow(list, label, rawValue, code = false) {
   const term = document.createElement('dt');
-  term.textContent = label;
+  term.textContent = tr(label);
   const description = document.createElement('dd');
   const value = rawValue === null || rawValue === undefined || rawValue === '' ? 'Unknown' : String(rawValue);
   if (value === 'Unknown' || value === 'None') description.classList.add('metadata-empty');
   if (code === true) {
     const element = document.createElement('code');
-    element.textContent = value;
+    element.textContent = translateMetadataValue(value);
     description.appendChild(element);
   } else {
-    description.textContent = value;
+    description.textContent = translateMetadataValue(value);
   }
   list.append(term, description);
+}
+
+function translateMetadataValue(value) {
+  return ['Unknown', 'None', 'Never', 'Enabled', 'Disabled', 'Included', 'Excluded', 'Default', 'Unavailable']
+    .includes(value) ? tr(value) : value;
 }
 
 function formatDate(value) {
   if (!value) return 'Unknown';
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return 'Unknown';
-  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+  return date.toLocaleString(getLanguage(), { dateStyle: 'medium', timeStyle: 'medium' });
 }
 
 function formatAttachments(attachments) {
@@ -537,7 +546,7 @@ function configureTotp(hasTotp, totpValue) {
   $('#totp-reveal').disabled = false;
   $('#totp-remove').checked = false;
   $('#totp-remove-label').hidden = !hasTotp;
-  $('#totp-status').textContent = hasTotp ? 'Configured' : 'Not configured';
+  $('#totp-status').textContent = tr(hasTotp ? 'Configured' : 'Not configured');
   setTotpVisibility(false);
 }
 
@@ -549,7 +558,7 @@ function setPasswordVisibility(visible) {
   const input = $('#entry-password');
   const reveal = $('#password-reveal');
   input.type = visible ? 'text' : 'password';
-  reveal.title = visible ? 'Hide new password' : 'Show new password';
+  reveal.title = tr(visible ? 'Hide new password' : 'Show new password');
   reveal.setAttribute('aria-label', reveal.title);
 }
 
@@ -561,7 +570,7 @@ function setTotpVisibility(visible) {
   const input = $('#entry-totp');
   const reveal = $('#totp-reveal');
   input.type = visible ? 'text' : 'password';
-  reveal.title = visible ? 'Hide TOTP configuration' : 'Show TOTP configuration';
+  reveal.title = tr(visible ? 'Hide TOTP configuration' : 'Show TOTP configuration');
   reveal.setAttribute('aria-label', reveal.title);
 }
 
@@ -590,7 +599,7 @@ function createAttributeRow(attribute = { name: '', value: '', protected: false 
   name.type = 'text';
   name.className = 'attribute-name';
   name.maxLength = 256;
-  name.placeholder = 'Name';
+  name.placeholder = tr('Name');
   name.autocomplete = 'off';
   name.value = attribute.name || '';
 
@@ -598,7 +607,7 @@ function createAttributeRow(attribute = { name: '', value: '', protected: false 
   value.type = attribute.protected ? 'password' : 'text';
   value.className = 'attribute-value';
   value.maxLength = 65536;
-  value.placeholder = 'Value';
+  value.placeholder = tr('Value');
   value.autocomplete = 'off';
   value.spellcheck = false;
   value.value = attribute.value || '';
@@ -606,14 +615,14 @@ function createAttributeRow(attribute = { name: '', value: '', protected: false 
   const reveal = document.createElement('button');
   reveal.type = 'button';
   reveal.className = 'attribute-icon attribute-reveal';
-  reveal.title = 'Show protected value';
+  reveal.title = tr('Show protected value');
   reveal.setAttribute('aria-label', reveal.title);
   reveal.hidden = !attribute.protected;
   reveal.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>';
   reveal.addEventListener('click', () => {
     const showing = value.type === 'text';
     value.type = showing ? 'password' : 'text';
-    reveal.title = showing ? 'Show protected value' : 'Hide protected value';
+    reveal.title = tr(showing ? 'Show protected value' : 'Hide protected value');
     reveal.setAttribute('aria-label', reveal.title);
   });
 
@@ -624,19 +633,19 @@ function createAttributeRow(attribute = { name: '', value: '', protected: false 
   checkbox.className = 'attribute-protected';
   checkbox.checked = attribute.protected === true;
   const text = document.createElement('span');
-  text.textContent = 'Protected';
+  text.textContent = tr('Protected');
   protection.append(checkbox, text);
   checkbox.addEventListener('change', () => {
     value.type = checkbox.checked ? 'password' : 'text';
     reveal.hidden = !checkbox.checked;
-    reveal.title = 'Show protected value';
+    reveal.title = tr('Show protected value');
     reveal.setAttribute('aria-label', reveal.title);
   });
 
   const remove = document.createElement('button');
   remove.type = 'button';
   remove.className = 'attribute-icon attribute-delete';
-  remove.title = 'Delete attribute';
+  remove.title = tr('Delete attribute');
   remove.setAttribute('aria-label', remove.title);
   remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg>';
   remove.addEventListener('click', () => {
@@ -722,7 +731,7 @@ async function saveEntry(event) {
 async function deleteEntry() {
   if (createMode || !entry?.id) return;
   const label = entry.title || entry.username || 'this entry';
-  if (!confirm(`Move “${label}” to the KeePass recycle bin?`)) return;
+  if (!confirm(tr('moveToRecycle', { name: label }))) return;
   const restoreControls = lockEditorControls();
   showStatus('Moving to recycle bin and syncing…');
   try {
@@ -740,7 +749,7 @@ async function deleteEntry() {
 
 function showStatus(message, kind = 'success') {
   const status = $('#editor-status');
-  status.textContent = message;
+  status.textContent = tr(message);
   status.dataset.kind = kind;
   status.hidden = false;
 }

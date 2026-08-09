@@ -25,6 +25,10 @@ main {
   padding: 28px 20px 36px;
 }
 .settings-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
   margin: 0 0 16px;
 }
 h1 {
@@ -36,6 +40,67 @@ h1 {
   color: var(--muted);
   font-size: 12px;
   margin: 5px 0 0;
+}
+.language-switcher {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-height: 32px;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--muted);
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.language-switcher:hover,
+.language-switcher:focus-within {
+  color: var(--text);
+  background: #eef2f7;
+}
+.language-switcher > svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.language-switcher::after {
+  width: 5px;
+  height: 5px;
+  margin: -3px 1px 0 0;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  content: '';
+  pointer-events: none;
+  transform: rotate(45deg);
+}
+.language-switcher select {
+  width: auto;
+  max-width: 54px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  appearance: none;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.language-switcher select:focus {
+  border: 0;
+}
+.language-switcher option {
+  color: var(--text);
+  background: var(--bg);
 }
 h2 {
   font-size: 14px;
@@ -374,6 +439,15 @@ button.recycle-restore {
   gap: 7px;
   margin: 14px 0 10px;
 }
+.health-summary[hidden] {
+  display: none;
+}
+.action-panel-body {
+  padding-bottom: 14px;
+}
+.action-panel-body > :last-child {
+  margin-bottom: 0;
+}
 .health-metric {
   padding: 9px;
   text-align: center;
@@ -486,6 +560,17 @@ button.recycle-restore {
   margin: 0 0 10px;
 }
 @media (max-width: 700px) {
+  .settings-header {
+    align-items: center;
+    flex-direction: row;
+    gap: 10px;
+  }
+  .settings-header > div {
+    min-width: 0;
+  }
+  .language-switcher {
+    margin-left: auto;
+  }
   main {
     padding: 18px 14px 24px;
   }

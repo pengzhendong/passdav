@@ -3,6 +3,7 @@
 // user override auto-detection for a site: pick username → password → totp → submit.
 // Stored per-origin via content/custom-fields.js.
 import { getCustomFields, saveCustomFields, selectorFor } from './custom-fields.js';
+import { tr } from '../lib/i18n.js';
 
 const STEP_NONE = 0;
 const STEP_USERNAME = 1;
@@ -53,8 +54,8 @@ function renderBanner(currentStep) {
     [STEP_TOTP]: 'Click the TOTP field (or skip)',
     [STEP_SUBMIT]: 'Click the SUBMIT button (or skip)',
   };
-  b.innerHTML = `<span class="passdav-picker-title">PassDav · custom fields</span>
-    <span class="passdav-picker-step">${labels[currentStep]}</span>
+  b.innerHTML = `<span class="passdav-picker-title">${tr('PassDav · custom fields')}</span>
+    <span class="passdav-picker-step">${tr(labels[currentStep])}</span>
     <div class="passdav-picker-buttons"></div>`;
   const btns = b.querySelector('.passdav-picker-buttons');
   const skip = mkBtn('Skip', () => advance());
@@ -138,7 +139,7 @@ function mkBtn(label, cls, onClick) {
   }
   const b = document.createElement('button');
   b.className = 'passdav-picker-btn' + (cls ? ` passdav-picker-btn-${cls}` : '');
-  b.textContent = label;
+  b.textContent = tr(label);
   b.addEventListener('mousedown', (e) => e.preventDefault()); // don't steal focus from page
   b.addEventListener('click', (e) => {
     if (!e.isTrusted) return;
@@ -151,7 +152,7 @@ function mkBtn(label, cls, onClick) {
 function toast(text) {
   const t = document.createElement('div');
   t.className = 'passdav-toast';
-  t.textContent = text;
+  t.textContent = tr(text);
   document.body.append(t);
   setTimeout(() => t.remove(), 3000);
 }

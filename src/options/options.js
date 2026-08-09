@@ -1,19 +1,24 @@
 import { MSG } from '../lib/messages.js';
 import { deleteVaultBackup, getVaultBackup, listVaultBackups } from '../lib/vault-cache.js';
 import { assertSafeWebdavUrl } from '../lib/webdav.js';
+import { DEFAULT_LANGUAGE, getLanguage, localizeStaticDocument, setLanguage, tr } from '../lib/i18n.js';
 
 const $ = (s) => document.querySelector(s);
 let savedWebdavUser = '';
 let messageTimer = null;
 let settingsDirty = false;
+let savedLanguage = DEFAULT_LANGUAGE;
 
 init();
 
 async function init() {
   setupTabs();
   const res = await send(MSG.GET_CONFIG);
-  if (!res?.ok) show(res?.error || 'Unable to load settings.');
   const cfg = res?.data?.config || {};
+  savedLanguage = setLanguage(cfg.language);
+  localizeStaticDocument();
+  if (!res?.ok) show(res?.error || 'Unable to load settings.');
+  $('#language').value = savedLanguage;
   $('#url').value = cfg.url || '';
   $('#kdbxPath').value = cfg.kdbxPath || '';
   $('#keyfilePath').value = cfg.keyfilePath || '';
@@ -23,6 +28,7 @@ async function init() {
   $('#credentialStorage').value = cfg.credentialStorage || 'session';
   savedWebdavUser = cfg.webdavUser || '';
   $('#wd-user').value = savedWebdavUser;
+  $('#language').addEventListener('change', changeLanguage);
 
   for (const control of document.querySelectorAll(
     '#url, #kdbxPath, #keyfilePath, #wd-user, #wd-pass, #credentialStorage, #idleTimeoutSec, #autoFillSingleTotp, #autoSubmit',
@@ -73,7 +79,7 @@ function renderHealthReport(report) {
     const number = document.createElement('strong');
     number.textContent = String(value || 0);
     const text = document.createElement('span');
-    text.textContent = label;
+    text.textContent = tr(label);
     metric.append(number, text);
     summary.appendChild(metric);
   }
@@ -84,7 +90,7 @@ function renderHealthReport(report) {
   if (!report.issues?.length) {
     const empty = document.createElement('p');
     empty.className = 'health-empty';
-    empty.textContent = 'No offline health issues found.';
+    empty.textContent = tr('No offline health issues found.');
     issues.appendChild(empty);
     return;
   }
@@ -93,7 +99,7 @@ function renderHealthReport(report) {
     row.className = 'health-row';
     const main = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = item.title || '(untitled)';
+    title.textContent = item.title || tr('untitled');
     const meta = document.createElement('small');
     meta.textContent = [item.username, item.group, ...(item.reasons || [])].filter(Boolean).join(' · ');
     main.append(title, meta);
@@ -102,7 +108,7 @@ function renderHealthReport(report) {
     for (const kind of item.kinds || []) {
       const badge = document.createElement('span');
       badge.className = 'health-badge';
-      badge.textContent = kind;
+      badge.textContent = tr(kind);
       badges.appendChild(badge);
     }
     row.append(main, badges);
@@ -152,7 +158,7 @@ async function refreshRecycleBin() {
   container.replaceChildren();
   const loading = document.createElement('p');
   loading.className = 'hint';
-  loading.textContent = 'Loading…';
+  loading.textContent = tr('Loading…');
   container.appendChild(loading);
 
   const result = await send(MSG.GET_RECYCLE_BIN);
@@ -160,7 +166,7 @@ async function refreshRecycleBin() {
   if (!result?.ok) {
     const unavailable = document.createElement('p');
     unavailable.className = 'recycle-empty recycle-unavailable';
-    unavailable.textContent = result?.error || 'Unlock PassDav to view the recycle bin.';
+    unavailable.textContent = result?.error || tr('Unlock PassDav to view the recycle bin.');
     container.appendChild(unavailable);
     return;
   }
@@ -169,7 +175,7 @@ async function refreshRecycleBin() {
   if (!entries.length) {
     const empty = document.createElement('p');
     empty.className = 'recycle-empty';
-    empty.textContent = 'Recycle bin is empty.';
+    empty.textContent = tr('Recycle bin is empty.');
     container.appendChild(empty);
     return;
   }
@@ -179,7 +185,7 @@ async function refreshRecycleBin() {
     row.className = 'recycle-row';
     const main = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = entry.title || '(untitled)';
+    title.textContent = entry.title || tr('untitled');
     const meta = document.createElement('small');
     meta.textContent = [entry.username, formatDateTime(entry.deletedAt)].filter(Boolean).join(' · ');
     main.append(title, meta);
@@ -187,7 +193,7 @@ async function refreshRecycleBin() {
     restore.type = 'button';
     restore.className = 'recycle-restore';
     restore.dataset.entryId = entry.id;
-    restore.textContent = 'Restore';
+    restore.textContent = tr('Restore');
     row.append(main, restore);
     container.appendChild(row);
   }
@@ -209,7 +215,7 @@ async function onRecycleAction(event) {
 
 function formatDateTime(value) {
   const date = new Date(value || '');
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(getLanguage()) : '';
 }
 
 async function saveConfig() {
@@ -223,6 +229,28 @@ async function saveConfig() {
   } finally {
     button.disabled = false;
   }
+}
+
+async function changeLanguage(event) {
+  const select = event.currentTarget;
+  const previousLanguage = savedLanguage;
+  select.disabled = true;
+  const configResult = await send(MSG.GET_CONFIG);
+  const savedConfig = configResult?.data?.config;
+  const result = configResult?.ok && savedConfig
+    ? await send(MSG.SAVE_CONFIG, {
+      config: { ...savedConfig, language: select.value },
+    })
+    : configResult;
+  if (!result?.ok) {
+    select.value = previousLanguage;
+    select.disabled = false;
+    show(result?.error || 'Unable to save language.', 'error', 5000);
+    return;
+  }
+  savedLanguage = select.value;
+  setLanguage(savedLanguage);
+  location.reload();
 }
 
 async function persistSettings() {
@@ -251,6 +279,7 @@ async function persistSettings() {
     idleTimeoutSec: Number($('#idleTimeoutSec').value) || 900,
     autoFillSingleTotp: $('#autoFillSingleTotp').checked,
     autoSubmit: $('#autoSubmit').checked,
+    language: savedLanguage,
     webdavUser: user,
   };
   const res = await send(MSG.SAVE_CONFIG, { config });
@@ -397,7 +426,7 @@ async function refreshBackups() {
   if (!backups.length) {
     const empty = document.createElement('p');
     empty.className = 'hint';
-    empty.textContent = 'No backups yet. PassDav creates one after each successful Vault write.';
+    empty.textContent = tr('No backups yet. PassDav creates one after each successful Vault write.');
     container.appendChild(empty);
     return;
   }
@@ -405,7 +434,7 @@ async function refreshBackups() {
     const row = document.createElement('div');
     row.className = 'backup-row';
     row.innerHTML = '<div><strong></strong><small></small></div><div class="backup-actions"></div>';
-    row.querySelector('strong').textContent = new Date(backup.savedAt).toLocaleString();
+    row.querySelector('strong').textContent = new Date(backup.savedAt).toLocaleString(getLanguage());
     row.querySelector('small').textContent = `${formatBytes(backup.size)} · ${backupReason(backup.reason)}`;
     const actions = row.querySelector('.backup-actions');
     for (const [action, label] of [['download', 'Download'], ['restore', 'Restore'], ['delete', 'Delete']]) {
@@ -414,7 +443,7 @@ async function refreshBackups() {
       button.className = action === 'restore' ? 'backup-button restore' : 'backup-button';
       button.dataset.action = action;
       button.dataset.id = backup.id;
-      button.textContent = label;
+      button.textContent = tr(label);
       actions.appendChild(button);
     }
     container.appendChild(row);
@@ -436,12 +465,12 @@ async function onBackupAction(event) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     } else if (action === 'restore') {
-      if (!confirm('Replace the current WebDAV Vault with this encrypted backup? PassDav will preserve the current encrypted version as another backup and then lock.')) return;
+      if (!confirm(tr('Replace the current WebDAV Vault with this encrypted backup? PassDav will preserve the current encrypted version as another backup and then lock.'))) return;
       const res = await send(MSG.RESTORE_BACKUP, { backupId: id });
       if (!res?.ok) throw new Error(res?.error || 'Restore failed');
       show('Backup restored. The Vault was locked; unlock it again to verify.', 'success', 7000);
     } else if (action === 'delete') {
-      if (!confirm('Delete this local encrypted backup?')) return;
+      if (!confirm(tr('Delete this local encrypted backup?'))) return;
       await deleteVaultBackup(id);
       show('Backup deleted.');
     }
@@ -465,18 +494,18 @@ function formatBytes(bytes) {
 }
 
 function backupReason(reason) {
-  if (reason === 'before-restore') return 'before restore';
-  if (reason === 'before-password-change') return 'before password change';
-  if (reason === 'before-merge') return 'remote version before merge';
-  if (reason === 'merge-conflict-local') return 'local version before merge';
-  return 'before write';
+  if (reason === 'before-restore') return tr('before restore');
+  if (reason === 'before-password-change') return tr('before password change');
+  if (reason === 'before-merge') return tr('remote version before merge');
+  if (reason === 'merge-conflict-local') return tr('local version before merge');
+  return tr('before write');
 }
 
 function show(text, kind = 'success', timeout = 2500) {
   const el = $('#msg');
   if (messageTimer) clearTimeout(messageTimer);
   messageTimer = null;
-  el.textContent = text;
+  el.textContent = tr(text);
   el.dataset.kind = kind;
   el.hidden = false;
   if (timeout > 0) {

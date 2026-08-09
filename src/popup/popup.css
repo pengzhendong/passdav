@@ -15,13 +15,28 @@
 [hidden] {
   display: none !important;
 }
-body {
+html {
   width: 300px;
+  min-width: 300px;
+  max-width: 300px;
+  overflow-x: hidden;
+}
+body {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
   color-scheme: light;
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+.standalone-unlock,
+.standalone-unlock body {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
 }
 header {
   display: flex;
@@ -85,7 +100,10 @@ button {
   cursor: pointer;
 }
 #unlock-submit {
+  overflow: hidden;
   box-shadow: 0 1px 0 rgba(27, 31, 36, 0.1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #unlock-submit:hover:not(:disabled) {
   background: var(--accent-dark);
@@ -600,7 +618,7 @@ button.ghost:hover {
   list-style: none;
   margin: 0;
   padding: 0;
-  /* One popup page shows at most five two-line credential rows. */
+  /* JavaScript expands this fallback through the fifth complete credential row. */
   max-height: 240px;
   overflow-y: auto;
   overscroll-behavior: contain;

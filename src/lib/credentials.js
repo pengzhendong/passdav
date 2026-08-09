@@ -6,6 +6,7 @@
 // the duration of an unlock session and is wiped on lock.
 
 import { CREDENTIAL_STORAGE, STRATEGY, DEFAULT_IDLE_TIMEOUT_SEC } from './messages.js';
+import { DEFAULT_LANGUAGE, normalizeLanguage, setLanguage } from './i18n.js';
 
 const KEY_CONFIG = 'passdav:config';
 const KEY_CRED = 'passdav:cred';
@@ -28,6 +29,7 @@ const DEFAULT_CONFIG = {
   idleTimeoutSec: DEFAULT_IDLE_TIMEOUT_SEC,
   autoSubmit: false,
   autoFillSingleTotp: false,
+  language: DEFAULT_LANGUAGE,
 };
 
 function normalizeConfig(cfg = {}, existing = true) {
@@ -51,6 +53,7 @@ function normalizeConfig(cfg = {}, existing = true) {
       : DEFAULT_CONFIG.idleTimeoutSec,
     autoSubmit: cfg.autoSubmit === true,
     autoFillSingleTotp: cfg.autoFillSingleTotp === true,
+    language: normalizeLanguage(cfg.language),
     ...(typeof cfg.webdavUser === 'string' ? { webdavUser: cfg.webdavUser.trim() } : {}),
   };
 }
@@ -59,6 +62,7 @@ function normalizeConfig(cfg = {}, existing = true) {
 export async function getConfig() {
   const { [KEY_CONFIG]: cfg } = await chrome.storage.local.get(KEY_CONFIG);
   const normalized = normalizeConfig(cfg, Boolean(cfg));
+  setLanguage(normalized.language);
   idleTimeoutSec = normalized.idleTimeoutSec;
   return normalized;
 }
@@ -69,6 +73,7 @@ export async function saveConfig(cfg) {
   const currentCredential = (await readCredential(previous.credentialStorage)) || memCred;
   const normalized = normalizeConfig(cfg, true);
   await chrome.storage.local.set({ [KEY_CONFIG]: normalized });
+  setLanguage(normalized.language);
   idleTimeoutSec = normalized.idleTimeoutSec;
   if (currentCredential) {
     await writeCredential(currentCredential, normalized.credentialStorage);

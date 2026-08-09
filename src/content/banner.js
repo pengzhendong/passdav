@@ -5,6 +5,7 @@
 // & password, and shows a banner offering New / Update / Ignore. New/Update write
 // back to the kdbx via the SW (If-Match guarded), instead of kpxc's native-messaging.
 import { MSG } from '../lib/messages.js';
+import { tr } from '../lib/i18n.js';
 import { getAllCombinations, getFormSubmitButton } from './fields.js';
 
 let bannerEl = null;
@@ -107,18 +108,18 @@ function showBanner(c) {
   const banner = document.createElement('div');
   banner.className = 'passdav-banner';
   banner.innerHTML = `<span class="passdav-banner-icon">🔑</span>
-    <span class="passdav-banner-text">Save credentials for <b></b>?</span>
+    <span class="passdav-banner-text"></span>
     <span class="passdav-banner-user"></span>
     <div class="passdav-banner-buttons"></div>`;
 
-  banner.querySelector('b').textContent = location.hostname;
-  banner.querySelector('.passdav-banner-user').textContent = c.username || '(no username)';
+  banner.querySelector('.passdav-banner-text').textContent = tr('saveCredentialsPrompt', { host: location.hostname });
+  banner.querySelector('.passdav-banner-user').textContent = c.username || tr('noUsername');
 
   const buttons = banner.querySelector('.passdav-banner-buttons');
   if (c.groups.length > 1) {
     const groupLabel = document.createElement('label');
     groupLabel.className = 'passdav-banner-select-label';
-    groupLabel.textContent = 'Save in';
+    groupLabel.textContent = tr('Save in');
     const groupSelect = document.createElement('select');
     groupSelect.className = 'passdav-banner-select';
     for (const group of c.groups) {
@@ -135,13 +136,13 @@ function showBanner(c) {
   if (c.list.length > 1) {
     const targetLabel = document.createElement('label');
     targetLabel.className = 'passdav-banner-select-label';
-    targetLabel.textContent = 'Update';
+    targetLabel.textContent = tr('Update');
     const targetSelect = document.createElement('select');
     targetSelect.className = 'passdav-banner-select';
     for (const entry of c.list) {
       const option = document.createElement('option');
       option.value = entry.id;
-      option.textContent = `${entry.title || '(untitled)'}${entry.username ? ` · ${entry.username}` : ''}`;
+      option.textContent = `${entry.title || tr('untitled')}${entry.username ? ` · ${entry.username}` : ''}`;
       targetSelect.appendChild(option);
     }
     targetSelect.value = c.selectedId;
@@ -174,7 +175,7 @@ async function saveNew(c, button) {
     toast('Credentials saved');
     destroyBanner();
   } catch (e) {
-    toast('Save failed: ' + e.message, true);
+    toast(tr('saveFailed', { message: e.message }), true);
     restoreControls();
   }
 }
@@ -193,7 +194,7 @@ async function updateExisting(c, button) {
     toast('Credentials updated');
     destroyBanner();
   } catch (e) {
-    toast('Update failed: ' + e.message, true);
+    toast(tr('updateFailed', { message: e.message }), true);
     restoreControls();
   }
 }
@@ -204,7 +205,7 @@ function setBannerBusy(activeButton, label) {
   controls.forEach((control) => { control.disabled = true; });
   activeButton.classList.add('is-busy');
   activeButton.setAttribute('aria-busy', 'true');
-  activeButton.setAttribute('aria-label', label);
+  activeButton.setAttribute('aria-label', tr(label));
   return () => {
     for (const [control, disabled] of states) control.disabled = disabled;
     activeButton.classList.remove('is-busy');
@@ -216,7 +217,7 @@ function setBannerBusy(activeButton, label) {
 function mkBtn(label, color, onClick) {
   const b = document.createElement('button');
   b.className = `passdav-banner-btn passdav-banner-btn-${color}`;
-  b.textContent = label;
+  b.textContent = tr(label);
   b.addEventListener('click', (event) => {
     if (!event.isTrusted) return;
     onClick(event);
@@ -234,7 +235,7 @@ function destroyBanner() {
 function toast(text, isError = false) {
   const t = document.createElement('div');
   t.className = 'passdav-toast' + (isError ? ' passdav-toast-error' : '');
-  t.textContent = text;
+  t.textContent = tr(text);
   document.body.append(t);
   setTimeout(() => t.remove(), 3000);
 }

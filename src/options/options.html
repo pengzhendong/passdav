@@ -8,8 +8,14 @@
   <body>
     <main>
       <header class="settings-header">
-        <h1>PassDav settings</h1>
-        <p>Configure the vault connection and unlock behavior.</p>
+        <div>
+          <h1>PassDav settings</h1>
+          <p>Configure the vault connection and unlock behavior.</p>
+        </div>
+        <label class="language-switcher" aria-label="Language" title="Language">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3Z"/></svg>
+          <select id="language" aria-label="Language"><option value="zh-CN" lang="zh-CN">中文</option><option value="en" lang="en">EN</option></select>
+        </label>
       </header>
 
       <section class="settings-panel">
@@ -82,19 +88,23 @@
           </div>
         </div>
 
-        <div id="panel-create" class="tab-panel standalone-panel" role="tabpanel" aria-labelledby="tab-create" hidden>
-          <div class="section-heading">
-            <h2>Create a new database</h2>
-            <span>Creates only when the remote file does not exist</span>
+        <div id="panel-create" class="tab-panel" role="tabpanel" aria-labelledby="tab-create" hidden>
+          <div class="standalone-panel action-panel-body">
+            <div class="section-heading">
+              <h2>Create a new database</h2>
+              <span>Creates only when the remote file does not exist</span>
+            </div>
+            <p class="hint create-hint">PassDav uses the connection currently entered under Settings and saves it first. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).</p>
+            <label><span>Database name</span><input id="database-name" type="text" maxlength="128" placeholder="My Vault" /><small>Display name inside KeePass; this is not the password or the Vault filename.</small></label>
+            <div class="field-row">
+              <label><span>New master password</span><input id="new-kdbx-pass" type="password" autocomplete="new-password" /></label>
+              <label><span>Confirm master password</span><input id="confirm-kdbx-pass" type="password" autocomplete="new-password" /></label>
+            </div>
+            <p class="create-warning">Use a unique passphrase of at least 12 characters. PassDav does not save it and cannot recover it. Keyfile-based database creation is not supported yet.</p>
           </div>
-          <p class="hint create-hint">PassDav uses the connection currently entered under Settings and saves it first. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).</p>
-          <label><span>Database name</span><input id="database-name" type="text" maxlength="128" placeholder="My Vault" /><small>Display name inside KeePass; this is not the password or the Vault filename.</small></label>
-          <div class="field-row">
-            <label><span>New master password</span><input id="new-kdbx-pass" type="password" autocomplete="new-password" /></label>
-            <label><span>Confirm master password</span><input id="confirm-kdbx-pass" type="password" autocomplete="new-password" /></label>
+          <div class="panel-footer">
+            <button id="create-vault" class="secondary-button" type="button">Save settings &amp; create database</button>
           </div>
-          <p class="create-warning">Use a unique passphrase of at least 12 characters. PassDav does not save it and cannot recover it. Keyfile-based database creation is not supported yet.</p>
-          <button id="create-vault" class="secondary-button" type="button">Save settings &amp; create database</button>
         </div>
 
         <div id="panel-recycle" class="tab-panel standalone-panel" role="tabpanel" aria-labelledby="tab-recycle" hidden>
@@ -115,15 +125,19 @@
           <div id="backup-list" class="backup-list"><p class="hint">No backups yet.</p></div>
         </div>
 
-        <div id="panel-health" class="tab-panel standalone-panel" role="tabpanel" aria-labelledby="tab-health" hidden>
-          <div class="section-heading">
-            <h2>Offline password health</h2>
-            <span>Scans only the unlocked local Vault</span>
+        <div id="panel-health" class="tab-panel" role="tabpanel" aria-labelledby="tab-health" hidden>
+          <div class="standalone-panel action-panel-body">
+            <div class="section-heading">
+              <h2>Offline password health</h2>
+              <span>Scans only the unlocked local Vault</span>
+            </div>
+            <p class="hint create-hint">Checks missing, weak, reused, and expired passwords without contacting any external service. Password values never leave the trusted service worker.</p>
+            <div id="health-summary" class="health-summary" hidden></div>
+            <div id="health-issues" class="health-issues"></div>
           </div>
-          <p class="hint create-hint">Checks missing, weak, reused, and expired passwords without contacting any external service. Password values never leave the trusted service worker.</p>
-          <button id="run-health-report" class="secondary-button" type="button">Run offline report</button>
-          <div id="health-summary" class="health-summary" hidden></div>
-          <div id="health-issues" class="health-issues"></div>
+          <div class="panel-footer">
+            <button id="run-health-report" class="secondary-button" type="button">Run offline report</button>
+          </div>
         </div>
       </section>
 

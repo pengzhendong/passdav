@@ -1,6 +1,7 @@
 // PassDav content script — inject field icons, show matching entries, fill forms.
 // Field detection + fill mechanics adapted from KeePassXC-Browser (fields.js / fill.js).
 import { MSG } from '../lib/messages.js';
+import { setLanguage, tr } from '../lib/i18n.js';
 import { getAllCombinations, getFormSubmitButton, isVisible, isSafeFormAction, getForm, combinationsFromCustomFields } from './fields.js';
 import { getCustomFields } from './custom-fields.js';
 import { LOGIN_ICON_SVG, TOTP_ICON_SVG, calculateFieldIconSize } from './icon-assets.js';
@@ -20,8 +21,11 @@ let panelAnchor = null;
 let activeCombo = null;
 let customFields = null;
 let customFieldsState = 'idle';
+const languageReady = send(MSG.GET_LANGUAGE)
+  .then((result) => setLanguage(result?.language))
+  .catch(() => setLanguage());
 
-void scan().then(markIntegrationReady);
+void languageReady.then(() => scan()).then(markIntegrationReady);
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === MSG.REDETECT_FIELDS) {
     redetectFields().then(
@@ -204,7 +208,7 @@ function injectIcon(field, combo, isTotp = false) {
   `;
   const button = document.createElement('button');
   button.type = 'button';
-  button.title = isTotp ? 'Fill TOTP with PassDav' : 'Fill with PassDav';
+  button.title = tr(isTotp ? 'Fill TOTP with PassDav' : 'Fill with PassDav');
   button.setAttribute('aria-label', button.title);
   const img = document.createElement('img');
   img.src = isTotp ? TOTP_ICON_SVG : LOGIN_ICON_SVG;
@@ -335,6 +339,7 @@ async function redetectFields() {
 // --- dropdown ---
 
 async function openPanel(field) {
+  await languageReady;
   closePanel();
   panel = document.createElement('div');
   panelAnchor = field;
@@ -366,6 +371,7 @@ async function openPanel(field) {
 }
 
 async function openTotpPanel(field, combo) {
+  await languageReady;
   closePanel();
   panel = document.createElement('div');
   panelAnchor = field;
@@ -410,11 +416,13 @@ function renderPanel(entries, field, state = {}, options = {}) {
   header.className = 'passdav-panel-header';
   header.textContent = options.kind === 'totp' && !state.error && !state.locked
     ? entries.length
-      ? `PassDav TOTP · ${configuredTotpEntries.length === entries.length
-        ? entries.length
-        : `${configuredTotpEntries.length}/${entries.length}`}`
-      : 'PassDav TOTP — no match'
-    : copy.header;
+      ? tr(configuredTotpEntries.length === entries.length ? 'totpCount' : 'totpPartialCount', {
+        count: entries.length,
+        configured: configuredTotpEntries.length,
+        total: entries.length,
+      })
+      : tr('PassDav TOTP — no match')
+    : tr(copy.header);
   panel.appendChild(header);
 
   const totpHint = options.kind === 'totp' && !state.error && !state.locked
@@ -424,9 +432,9 @@ function renderPanel(entries, field, state = {}, options = {}) {
   if (copy.hint || totpHint) {
     const hint = document.createElement('div');
     hint.className = 'passdav-empty';
-    hint.textContent = totpHint || (options.kind === 'totp' && !state.error && !state.locked && !entries.length
+    hint.textContent = tr(totpHint || (options.kind === 'totp' && !state.error && !state.locked && !entries.length
       ? 'No matching accounts have TOTP configured.'
-      : copy.hint);
+      : copy.hint));
     panel.appendChild(hint);
   }
 
@@ -434,7 +442,7 @@ function renderPanel(entries, field, state = {}, options = {}) {
     const unlock = document.createElement('button');
     unlock.type = 'button';
     unlock.className = 'passdav-panel-unlock';
-    unlock.textContent = 'Unlock PassDav';
+    unlock.textContent = tr('Unlock PassDav');
     unlock.addEventListener('mousedown', (event) => event.preventDefault());
     unlock.addEventListener('click', async (event) => {
       if (!event.isTrusted) return;
@@ -463,11 +471,11 @@ function renderPanel(entries, field, state = {}, options = {}) {
     }
     const title = document.createElement('span');
     title.className = 'passdav-entry-title';
-    title.textContent = e.title || '(untitled)';
+    title.textContent = e.title || tr('untitled');
     const user = document.createElement('span');
     user.className = 'passdav-entry-user';
     user.textContent = totpUnavailable
-      ? `${e.username || 'This account'} · No TOTP`
+      ? `${e.username || tr('This account')} · ${tr('No TOTP')}`
       : e.username || '';
     row.append(title, user);
     row.addEventListener('mousedown', (ev) => ev.preventDefault()); // keep focus

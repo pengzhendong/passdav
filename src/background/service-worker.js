@@ -26,6 +26,7 @@ import {
 } from '../lib/vault-cache.js';
 import { canUseCacheAfterRemoteError, remoteResultUsesCache } from '../lib/unlock-policy.js';
 import { parseTotpSeed } from '../lib/totp.js';
+import { getLanguage, tr } from '../lib/i18n.js';
 import contentStyles from '../content/content.css?inline';
 
 const contentScriptFile = 'passdav-content.js';
@@ -81,13 +82,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // All handlers are async; return true to keep the channel open.
   handle(msg, sender).then(
     (data) => sendResponse({ ok: true, data }),
-    (err) => sendResponse({ ok: false, error: err?.message || String(err) }),
+    (err) => sendResponse({ ok: false, error: tr(err?.message || String(err)) }),
   );
   return true;
 });
 
 async function handle(msg, sender) {
   switch (msg.type) {
+    case MSG.GET_LANGUAGE:
+      await cred.getConfig();
+      return { language: getLanguage() };
+
     case MSG.GET_STATE: {
       requireExtensionUi(sender);
       const cfg = await cred.getConfig();
@@ -100,11 +105,12 @@ async function handle(msg, sender) {
         idleTimeoutSec: cfg.idleTimeoutSec,
         autoSubmit: cfg.autoSubmit,
         autoFillSingleTotp: cfg.autoFillSingleTotp,
+        language: cfg.language,
         hasWebdavAuth: await cred.hasWebdavAuth(),
         hasWebdavPermission: await hasWebdavPermission(cfg),
         quickUnlockAvailable: await hasArgon2Session(),
         readOnly: store.isLoaded() && !remoteWriteEnabled,
-        readOnlyReason: store.isLoaded() && !remoteWriteEnabled ? readOnlyReason : '',
+        readOnlyReason: store.isLoaded() && !remoteWriteEnabled ? tr(readOnlyReason) : '',
       };
     }
 
@@ -133,13 +139,13 @@ async function handle(msg, sender) {
         const currentWindow = Number.isInteger(windowId)
           ? await chrome.windows.get(windowId).catch(() => null)
           : null;
-        const width = 380;
+        const width = 320;
         await chrome.windows.create({
           url: chrome.runtime.getURL('src/popup/popup.html?standalone=unlock'),
           type: 'popup',
           focused: true,
           width,
-          height: 600,
+          height: 240,
           left: Number.isFinite(currentWindow?.left) && Number.isFinite(currentWindow?.width)
             ? Math.max(0, currentWindow.left + currentWindow.width - width - 24)
             : undefined,
@@ -159,7 +165,7 @@ async function handle(msg, sender) {
       // Do not fetch a new session while a previous write is still in flight.
       // Otherwise the old PUT could finish after the new vault was loaded and
       // attach its ETag to the wrong in-memory session.
-      notifyUnlockProgress('正在等待前一次写回完成…');
+      notifyUnlockProgress('Waiting for the previous Vault write to finish…');
       await withTimeout(
         persistQueue,
         60 * 1000,
@@ -189,8 +195,8 @@ async function handle(msg, sender) {
       const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);
       const cached = await safeGetCachedVault(fullUrl);
       notifyUnlockProgress(cached && !cfg.keyfilePath
-        ? '正在同步并解锁 Vault…'
-        : '正在下载并解锁 Vault…');
+        ? 'Syncing and unlocking the Vault…'
+        : 'Downloading and unlocking the Vault…');
 
       // Start network work first, then use its waiting time for local Argon2.
       // Settled wrappers prevent a fast network rejection from becoming an
@@ -208,7 +214,7 @@ async function handle(msg, sender) {
         assertKdbxFile(cached.buffer, cfg.kdbxPath);
         cachedKdf = store.inspectVaultKdf(cached.buffer);
         assertBrowserSafeKdf(cachedKdf);
-        notifyUnlockProgress('正在解锁 Vault…');
+        notifyUnlockProgress('Unlocking the Vault…');
         await ensureArgon2();
         await yieldToEventLoop();
         cachedPreparation = settle(runArgon2Operation(
@@ -230,7 +236,7 @@ async function handle(msg, sender) {
           await markActivity();
           localReadyMs = Math.round(performance.now() - unlockStartedAt);
           cacheActivated = true;
-          notifyUnlockProgress('Vault 已解锁，正在完成同步；暂时只读。', {
+          notifyUnlockProgress('Vault unlocked; finishing sync in read-only mode…', {
             stage: 'local-ready',
             localReadyMs,
           });
@@ -272,9 +278,7 @@ async function handle(msg, sender) {
         etag = cached.etag;
         usePreparedCache = true;
         readOnlyReason = 'WebDAV is unavailable. The encrypted cache is open read-only.';
-        notifyUnlockProgress(
-          `⚠ WebDAV 暂不可用，使用本地加密缓存（${formatBytes(buffer.byteLength)}）；本次会话只读…`,
-        );
+        notifyUnlockProgress(tr('offlineCacheProgress', { size: formatBytes(buffer.byteLength) }));
       }
 
       let prepared;
@@ -296,7 +300,7 @@ async function handle(msg, sender) {
           assertKdbxFile(buffer, cfg.kdbxPath);
           const kdf = store.inspectVaultKdf(buffer);
           assertBrowserSafeKdf(kdf);
-          notifyUnlockProgress('Vault 有更新，正在解锁…');
+          notifyUnlockProgress('The Vault changed; unlocking the new version…');
           let keyFile = null;
           if (keyfileRequest) {
             const keyfileOutcome = await keyfileRequest;
@@ -351,17 +355,17 @@ async function handle(msg, sender) {
         readOnlyReason = '';
       } else if (online && !etag) {
         readOnlyReason = 'The WebDAV server did not provide an ETag, so this session is read-only to prevent unsafe overwrites.';
-        notifyUnlockProgress('⚠ WebDAV 未提供 ETag；为避免覆盖远端，本次会话只读。');
+        notifyUnlockProgress('WebDAV returned no ETag; this session is read-only to prevent unsafe overwrites.');
       }
       clearFillCapabilities();
       await markActivity();
       let urlNormalization = { entries: 0, revisions: 0, urls: 0 };
       const pendingUrlNormalization = store.previewUrlOriginNormalization();
       if (remoteWriteEnabled && pendingUrlNormalization.entries > 0) {
-        notifyUnlockProgress('正在整理 Vault URL…');
+        notifyUnlockProgress('Normalizing Vault URLs…');
         urlNormalization = await queueVaultWrite(() => store.normalizeAllEntryUrlsToOrigins());
       }
-      if (quickUnlock) notifyUnlockProgress('快速解锁完成。');
+      if (quickUnlock) notifyUnlockProgress('Quick Unlock complete.');
       const argon2 = consumeArgon2Timings();
       return {
         unlocked: true,
@@ -951,7 +955,7 @@ function normalizeCustomFields(value) {
 }
 
 function notifyUnlockProgress(text, detail = {}) {
-  chrome.runtime.sendMessage({ type: MSG.UNLOCK_PROGRESS, text, ...detail }, () => {
+  chrome.runtime.sendMessage({ type: MSG.UNLOCK_PROGRESS, text: tr(text), ...detail }, () => {
     // Reading lastError prevents Chrome from logging an unhandled error when
     // the popup was closed while an unlock request was still running.
     void chrome.runtime.lastError;
