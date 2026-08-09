@@ -2,7 +2,9 @@ import { MSG } from '../lib/messages.js';
 import { chromeFaviconUrl, faviconFallback } from '../lib/favicon.js';
 import { filterEntriesForPopup, groupEntriesForPage } from '../lib/entry-sort.js';
 import { lockedViewModel, unlockInputModel } from '../lib/popup-state.js';
-import { matchesEntryUrl } from '../lib/url-match.js';
+import { canonicalPageUrl, matchesEntryUrl } from '../lib/url-match.js';
+import { DEFAULT_SYMBOLS, estimatePasswordStrength, generatePassword } from '../lib/password-generator.js';
+import { addPasswordHistoryEntry, normalizePasswordHistory } from '../lib/password-history.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -13,8 +15,23 @@ let unlockAttemptId = 0;
 let timingStatusTimer = null;
 let activePageUrl = '';
 let collapsedGroups = new Set();
+let passwordGeneratorOpen = false;
+let popupToastTimer = null;
 const COLLAPSED_GROUPS_KEY = 'passdav:collapsed-groups';
+const PASSWORD_GENERATOR_OPTIONS_KEY = 'passdav:password-generator-options';
+const PASSWORD_HISTORY_KEY = 'passdav:generated-password-history';
 const UNLOCK_TIMING_DISPLAY_MS = 1200;
+const DEFAULT_GENERATOR_OPTIONS = Object.freeze({
+  length: 16,
+  lowercase: true,
+  uppercase: true,
+  digits: true,
+  symbols: true,
+  symbolsCharacters: DEFAULT_SYMBOLS,
+  excludeCharacters: '',
+  excludeAmbiguous: false,
+  unique: false,
+});
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === MSG.UNLOCK_PROGRESS && typeof message.text === 'string') {
@@ -27,6 +44,21 @@ init();
 
 async function init() {
   $('#open-options').addEventListener('click', openOptions);
+  $('#open-new-entry').addEventListener('click', openNewEntryWindow);
+  $('#open-password-generator').addEventListener('click', togglePasswordGenerator);
+  $('#regenerate-password').addEventListener('click', () => regeneratePassword());
+  $('#copy-generated-password').addEventListener('click', copyGeneratedPassword);
+  $('#toggle-password-history').addEventListener('click', togglePasswordHistory);
+  $('#clear-password-history').addEventListener('click', clearPasswordHistory);
+  $('#generator-length').addEventListener('input', () => regeneratePassword());
+  $('#generator-length').addEventListener('change', persistGeneratorOptions);
+  for (const checkbox of document.querySelectorAll('.generator-options input')) {
+    checkbox.addEventListener('change', onGeneratorOptionsChanged);
+  }
+  for (const control of document.querySelectorAll('.generator-rules input')) {
+    control.addEventListener('change', () => regeneratePassword({ persist: true }));
+  }
+  $('#generated-password').addEventListener('focus', (event) => event.currentTarget.select());
   $('#setup-action').addEventListener('click', openOptions);
   $('#custom-fields').addEventListener('click', async (e) => {
     e.preventDefault();
@@ -47,7 +79,7 @@ async function init() {
   $('#search').addEventListener('input', () => renderList(state.entries || []));
   $('#redetect-fields').addEventListener('click', redetectFields);
   try {
-    await loadCollapsedGroups();
+    await Promise.all([loadCollapsedGroups(), loadPasswordGeneratorOptions()]);
     await ensureActivePageIntegration();
     await refresh();
   } catch (error) {
@@ -59,8 +91,7 @@ async function refresh() {
   const res = await send(MSG.GET_STATE);
   if (!res?.ok) {
     stateReady = false;
-    $('#locked-view').hidden = false;
-    $('#unlocked-view').hidden = true;
+    renderPopupView();
     $('#lock-btn').hidden = true;
     $('#unlock-form').hidden = true;
     showLockedNotice(res?.error || 'Unable to connect to PassDav service worker.', 'error');
@@ -70,8 +101,10 @@ async function refresh() {
   stateReady = true;
   hideError();
   $('#lock-btn').hidden = state.locked;
-  $('#locked-view').hidden = !state.locked;
-  $('#unlocked-view').hidden = state.locked;
+  $('#open-new-entry').hidden = state.locked;
+  $('#open-new-entry').disabled = state.readOnly;
+  $('#open-new-entry').title = state.readOnly ? 'New entries are unavailable in a read-only session' : 'New entry';
+  renderPopupView();
   updateUnlockMode();
   const unlockedStatus = $('#unlocked-status');
   unlockedStatus.hidden = !state.readOnly;
@@ -106,14 +139,269 @@ function renderLockedView() {
 }
 
 function focusPrimaryInput() {
-  const target = state.locked
-    ? $('#unlock-form').hidden ? $('#setup-action') : $('#kdbx-pass')
-    : $('#search');
+  const target = passwordGeneratorOpen
+    ? $('#generated-password')
+    : state.locked
+      ? $('#unlock-form').hidden ? $('#setup-action') : $('#kdbx-pass')
+      : $('#search');
   requestAnimationFrame(() => {
     if (!target.hidden && !target.closest('[hidden]')) {
       target.focus({ preventScroll: true });
     }
   });
+}
+
+function renderPopupView() {
+  $('#password-generator-view').hidden = !passwordGeneratorOpen;
+  $('#locked-view').hidden = passwordGeneratorOpen || !state.locked;
+  $('#unlocked-view').hidden = passwordGeneratorOpen || state.locked;
+  const button = $('#open-password-generator');
+  button.setAttribute('aria-pressed', String(passwordGeneratorOpen));
+  button.title = passwordGeneratorOpen ? 'Close password generator' : 'Password generator';
+  button.setAttribute('aria-label', button.title);
+}
+
+function togglePasswordGenerator() {
+  passwordGeneratorOpen = !passwordGeneratorOpen;
+  if (passwordGeneratorOpen && !$('#generated-password').value) regeneratePassword();
+  if (!passwordGeneratorOpen) {
+    $('#generated-password').value = '';
+    closePasswordHistory();
+    clearGeneratorStatus();
+  }
+  renderPopupView();
+  focusPrimaryInput();
+}
+
+async function loadPasswordGeneratorOptions() {
+  let stored = null;
+  try {
+    ({ [PASSWORD_GENERATOR_OPTIONS_KEY]: stored } = await chrome.storage.local.get(PASSWORD_GENERATOR_OPTIONS_KEY));
+  } catch {
+    stored = null;
+  }
+  const options = normalizeGeneratorOptions(stored);
+  $('#generator-length').value = String(options.length);
+  $('#generator-length-value').value = String(options.length);
+  $('#generator-lowercase').checked = options.lowercase;
+  $('#generator-uppercase').checked = options.uppercase;
+  $('#generator-digits').checked = options.digits;
+  $('#generator-symbols').checked = options.symbols;
+  $('#generator-symbol-characters').value = options.symbolsCharacters;
+  $('#generator-exclude-characters').value = options.excludeCharacters;
+  $('#generator-exclude-ambiguous').checked = options.excludeAmbiguous;
+  $('#generator-unique').checked = options.unique;
+}
+
+function normalizeGeneratorOptions(value = {}) {
+  const length = Number(value?.length);
+  const options = {
+    length: Number.isInteger(length) ? Math.min(128, Math.max(8, length)) : DEFAULT_GENERATOR_OPTIONS.length,
+    lowercase: value?.lowercase !== false,
+    uppercase: value?.uppercase !== false,
+    digits: value?.digits !== false,
+    symbols: value?.symbols !== false,
+    symbolsCharacters: typeof value?.symbolsCharacters === 'string'
+      ? value.symbolsCharacters.slice(0, 64)
+      : DEFAULT_SYMBOLS,
+    excludeCharacters: typeof value?.excludeCharacters === 'string'
+      ? value.excludeCharacters.slice(0, 64)
+      : '',
+    excludeAmbiguous: value?.excludeAmbiguous === true,
+    unique: value?.unique === true,
+  };
+  if (!options.lowercase && !options.uppercase && !options.digits && !options.symbols) {
+    return { ...DEFAULT_GENERATOR_OPTIONS, length: options.length };
+  }
+  return options;
+}
+
+function generatorOptionsFromControls() {
+  return normalizeGeneratorOptions({
+    length: Number($('#generator-length').value),
+    lowercase: $('#generator-lowercase').checked,
+    uppercase: $('#generator-uppercase').checked,
+    digits: $('#generator-digits').checked,
+    symbols: $('#generator-symbols').checked,
+    symbolsCharacters: $('#generator-symbol-characters').value,
+    excludeCharacters: $('#generator-exclude-characters').value,
+    excludeAmbiguous: $('#generator-exclude-ambiguous').checked,
+    unique: $('#generator-unique').checked,
+  });
+}
+
+function onGeneratorOptionsChanged(event) {
+  const selected = [...document.querySelectorAll('.generator-options input')].some((input) => input.checked);
+  if (!selected && event.currentTarget.type === 'checkbox') {
+    event.currentTarget.checked = true;
+    showGeneratorStatus('Keep at least one type.', 'error');
+    return;
+  }
+  regeneratePassword({ persist: true });
+}
+
+function regeneratePassword({ persist = false } = {}) {
+  const options = generatorOptionsFromControls();
+  $('#generator-length').value = String(options.length);
+  $('#generator-length-value').value = String(options.length);
+  try {
+    $('#generated-password').value = generatePassword(options);
+    clearGeneratorStatus();
+  } catch (error) {
+    $('#generated-password').value = '';
+    showGeneratorStatus(error?.message || String(error), 'error');
+  }
+  if (persist) {
+    void chrome.storage.local.set({ [PASSWORD_GENERATOR_OPTIONS_KEY]: options }).catch(() => {});
+  }
+}
+
+function renderPasswordStrength(options) {
+  const strength = estimatePasswordStrength(options);
+  const meter = $('#generator-strength-meter');
+  const bar = $('#generator-strength-bar');
+  bar.style.width = `${strength.score}%`;
+  bar.dataset.level = strength.level;
+  $('#generator-strength-label').textContent = strength.label;
+  meter.setAttribute('aria-valuenow', String(strength.score));
+  meter.setAttribute('aria-valuetext', `${strength.label}, ${Math.round(strength.entropyBits)} bits`);
+}
+
+function persistGeneratorOptions() {
+  const options = generatorOptionsFromControls();
+  void chrome.storage.local.set({ [PASSWORD_GENERATOR_OPTIONS_KEY]: options }).catch(() => {});
+}
+
+async function copyGeneratedPassword() {
+  try {
+    if (!$('#generated-password').value) regeneratePassword();
+    const password = $('#generated-password').value;
+    await navigator.clipboard.writeText(password);
+    await rememberCopiedPassword(password);
+    showGeneratorStatus('Copied');
+  } catch {
+    showGeneratorStatus('Copy failed', 'error');
+  }
+}
+
+async function rememberCopiedPassword(password) {
+  if (!chrome.storage.session) return;
+  try {
+    const stored = await chrome.storage.session.get(PASSWORD_HISTORY_KEY);
+    const history = addPasswordHistoryEntry(stored[PASSWORD_HISTORY_KEY], password);
+    await chrome.storage.session.set({ [PASSWORD_HISTORY_KEY]: history });
+    if (!$('#generator-history').hidden) renderPasswordHistory(history);
+  } catch {
+    // Clipboard success must not be reported as a failure if optional history is unavailable.
+  }
+}
+
+async function togglePasswordHistory() {
+  const section = $('#generator-history');
+  const opening = section.hidden;
+  section.hidden = !opening;
+  const button = $('#toggle-password-history');
+  button.setAttribute('aria-pressed', String(opening));
+  button.setAttribute('aria-label', opening ? 'Hide recently copied passwords' : 'Show recently copied passwords');
+  if (!opening) return;
+
+  let history = [];
+  try {
+    const stored = await chrome.storage.session?.get(PASSWORD_HISTORY_KEY);
+    history = normalizePasswordHistory(stored?.[PASSWORD_HISTORY_KEY]);
+    if (chrome.storage.session) await chrome.storage.session.set({ [PASSWORD_HISTORY_KEY]: history });
+  } catch {
+    history = [];
+  }
+  renderPasswordHistory(history);
+}
+
+function closePasswordHistory() {
+  $('#generator-history').hidden = true;
+  $('#toggle-password-history').setAttribute('aria-pressed', 'false');
+  $('#toggle-password-history').setAttribute('aria-label', 'Show recently copied passwords');
+  $('#generator-history-list').replaceChildren();
+}
+
+function renderPasswordHistory(history) {
+  const list = $('#generator-history-list');
+  list.replaceChildren();
+  if (!history.length) {
+    const empty = document.createElement('li');
+    empty.className = 'generator-history-empty';
+    empty.textContent = 'No recently copied passwords.';
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const item of history) {
+    const row = document.createElement('li');
+    row.className = 'generator-history-item';
+    const meta = document.createElement('time');
+    meta.className = 'generator-history-meta';
+    meta.textContent = passwordHistoryTimestamp(item.copiedAt);
+    meta.dateTime = new Date(item.copiedAt).toISOString();
+    meta.title = new Date(item.copiedAt).toLocaleString();
+    const value = document.createElement('span');
+    value.className = 'generator-history-password';
+    const masked = '••••••••';
+    value.textContent = masked;
+
+    const reveal = document.createElement('button');
+    reveal.type = 'button';
+    reveal.className = 'generator-history-action';
+    reveal.title = 'Show password';
+    reveal.setAttribute('aria-label', 'Show password');
+    reveal.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>';
+    reveal.addEventListener('click', () => {
+      const showing = reveal.getAttribute('aria-pressed') === 'true';
+      value.firstChild.textContent = showing ? masked : item.password;
+      reveal.setAttribute('aria-pressed', String(!showing));
+      reveal.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+      reveal.title = reveal.getAttribute('aria-label');
+    });
+
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'generator-history-action';
+    copy.title = 'Copy password';
+    copy.setAttribute('aria-label', 'Copy password');
+    copy.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(item.password);
+        showGeneratorStatus('Copied');
+      } catch {
+        showGeneratorStatus('Copy failed', 'error');
+      }
+    });
+    row.append(meta, value, reveal, copy);
+    list.appendChild(row);
+  }
+}
+
+function passwordHistoryTimestamp(copiedAt) {
+  const date = new Date(copiedAt);
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+async function clearPasswordHistory() {
+  try {
+    await chrome.storage.session?.remove(PASSWORD_HISTORY_KEY);
+  } catch {
+    // The visible list can still be cleared if session storage is unavailable.
+  }
+  renderPasswordHistory([]);
+  showGeneratorStatus('Cleared');
+}
+
+function showGeneratorStatus(message, tone = 'success') {
+  showPopupToast(message, tone, 1400);
+}
+
+function clearGeneratorStatus() {
+  renderPasswordStrength(generatorOptionsFromControls());
 }
 
 async function ensureActivePageIntegration() {
@@ -171,10 +459,10 @@ async function onUnlock(e) {
       return;
     }
     const timingText = Number.isFinite(Number(timings?.localReadyMs))
-      ? `${quickUnlock ? 'Quick unlock' : 'Local vault ready'} in ${formatDuration(timings.localReadyMs)} · Synced in ${formatDuration(timings?.totalMs)} · Argon2 ${formatDuration(timings?.argon2Ms)}`
+      ? `Ready ${formatCompactDuration(timings.localReadyMs)} · Sync ${formatCompactDuration(timings?.totalMs)} · Decrypt ${formatCompactDuration(timings?.argon2Ms)}`
       : quickUnlock
-        ? `Quick unlock · ${formatDuration(timings?.totalMs)}`
-        : `Unlocked in ${formatDuration(timings?.totalMs)} · Argon2 ${formatDuration(timings?.argon2Ms)} · WebDAV ${formatDuration(timings?.webdavMs)}`;
+        ? `Quick ${formatCompactDuration(timings?.totalMs)}`
+        : `Total ${formatCompactDuration(timings?.totalMs)} · Decrypt ${formatCompactDuration(timings?.argon2Ms)} · Sync ${formatCompactDuration(timings?.webdavMs)}`;
     showTimingStatus(timingText, UNLOCK_TIMING_DISPLAY_MS);
   } catch (error) {
     if (attemptId !== unlockAttemptId) return;
@@ -204,7 +492,7 @@ async function revealLocalVault(message) {
   if (!unlockRequestPending) return;
   if (state.locked) return;
   $('#kdbx-pass').value = '';
-  showTimingStatus(`Vault ready in ${formatDuration(message.localReadyMs)} · syncing…`);
+  showTimingStatus(`Ready ${formatCompactDuration(message.localReadyMs)} · Syncing…`);
 }
 
 function showTimingStatus(text, hideAfterMs = 0) {
@@ -214,6 +502,7 @@ function showTimingStatus(text, hideAfterMs = 0) {
   status.classList.remove('is-hiding');
   status.hidden = false;
   status.textContent = text;
+  status.title = text;
   if (!hideAfterMs) return;
   timingStatusTimer = setTimeout(() => {
     status.classList.add('is-hiding');
@@ -268,7 +557,7 @@ function renderList(entries) {
   const showingAllForUnmatchedSite = !searching
     && Boolean(activePageUrl)
     && entries.length > 0
-    && !entries.some((entry) => matchesEntryUrl(entry?.url, activePageUrl));
+    && !entries.some((entry) => entryMatchesPage(entry, activePageUrl));
   $('#entry-list-context').hidden = !showingAllForUnmatchedSite;
 
   const ul = $('#entry-list');
@@ -301,6 +590,11 @@ function renderList(entries) {
     ul.appendChild(heading);
     for (const e of group.entries) appendEntryRow(ul, e, collapsed);
   }
+}
+
+function entryMatchesPage(entry, pageUrl) {
+  const urls = Array.isArray(entry?.urls) && entry.urls.length ? entry.urls : [entry?.url];
+  return urls.some((url) => matchesEntryUrl(url, pageUrl));
 }
 
 function appendEntryRow(ul, e, collapsed = false) {
@@ -394,8 +688,23 @@ function appendEntryRow(ul, e, collapsed = false) {
 
 async function openEntryEditorWindow(entryId) {
   const url = chrome.runtime.getURL(`src/editor/editor.html?entryId=${encodeURIComponent(entryId)}`);
+  return openEditorWindow(url);
+}
+
+async function openNewEntryWindow() {
+  if (state.locked || state.readOnly) return;
+  const pageUrl = canonicalPageUrl(activePageUrl) || '';
+  const url = chrome.runtime.getURL(
+    `src/editor/editor.html?mode=new&url=${encodeURIComponent(pageUrl)}`,
+  );
+  return openEditorWindow(url);
+}
+
+async function openEditorWindow(url) {
   const width = 500;
-  const height = 580;
+  const preferredHeight = 720;
+  const availableHeight = Number.isFinite(screen.availHeight) ? screen.availHeight : preferredHeight;
+  const height = Math.min(preferredHeight, Math.max(480, availableHeight - 24));
   try {
     const current = await chrome.windows.getCurrent();
     const position = editorWindowPosition(current, width, height);
@@ -443,9 +752,7 @@ async function fillEntryFromPopup(entryId) {
 }
 
 function showEntryActionError(message) {
-  const status = $('#unlocked-status');
-  status.hidden = false;
-  status.textContent = message;
+  showPopupToast(message, 'error', 2600);
 }
 
 function editorWindowPosition(current, width, height) {
@@ -497,22 +804,22 @@ async function copyPassword(id, btn) {
     const res = await send(MSG.GET_ENTRY_PASSWORD, { entryId: id });
     const password = res?.data?.password;
     if (typeof password !== 'string') {
-      flash(btn, '—');
+      flash(btn, 'Password unavailable', 1800, 'error');
       return;
     }
     await navigator.clipboard.writeText(password);
-    flash(btn, '✓');
+    flash(btn, 'Password copied');
   } catch {
-    flash(btn, '—');
+    flash(btn, 'Copy failed', 1800, 'error');
   }
 }
 
 async function copyUsername(value, btn) {
   try {
     await navigator.clipboard.writeText(value);
-    flash(btn, '✓ Copied', 1200);
+    flash(btn, 'Username copied', 1200);
   } catch {
-    flash(btn, '—');
+    flash(btn, 'Copy failed', 1800, 'error');
   }
 }
 
@@ -521,23 +828,34 @@ async function copyTotp(id, btn) {
     const res = await send(MSG.GET_TOTP, { entryId: id });
     const code = res?.data?.code;
     if (!code) {
-      flash(btn, '—');
+      flash(btn, 'TOTP unavailable', 1800, 'error');
       return;
     }
     await navigator.clipboard.writeText(code);
-    flash(btn, `✓ ${code}`, 2000);
+    flash(btn, `TOTP copied · ${code}`, 2000);
   } catch {
-    flash(btn, '—');
+    flash(btn, 'Copy failed', 1800, 'error');
   }
 }
 
-function flash(btn, text, duration = 1500) {
-  const old = btn.innerHTML;
-  if (String(text).length > 2) btn.classList.add('is-feedback');
-  btn.textContent = text;
+function flash(btn, message, duration = 1500, tone = 'success') {
+  btn.classList.remove('is-flashing', 'is-flashing-error');
+  btn.classList.add(tone === 'error' ? 'is-flashing-error' : 'is-flashing');
+  showPopupToast(message, tone, duration);
   setTimeout(() => {
-    btn.innerHTML = old;
-    btn.classList.remove('is-feedback');
+    btn.classList.remove('is-flashing', 'is-flashing-error');
+  }, duration);
+}
+
+function showPopupToast(message, tone = 'success', duration = 1600) {
+  if (popupToastTimer) clearTimeout(popupToastTimer);
+  const toast = $('#popup-toast');
+  toast.textContent = message;
+  toast.dataset.tone = tone;
+  toast.hidden = false;
+  popupToastTimer = setTimeout(() => {
+    toast.hidden = true;
+    popupToastTimer = null;
   }, duration);
 }
 
@@ -545,6 +863,10 @@ function formatDuration(milliseconds) {
   const value = Number(milliseconds);
   if (!Number.isFinite(value)) return '—';
   return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`;
+}
+
+function formatCompactDuration(milliseconds) {
+  return formatDuration(milliseconds).replace(' ', '');
 }
 
 function send(type, payload = {}) {

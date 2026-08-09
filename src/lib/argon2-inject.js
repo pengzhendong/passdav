@@ -141,10 +141,14 @@ async function argon2Impl(password, salt, memory, iterations, length, parallelis
     type,
     version: version ?? 0x13,
   });
+  // Pending reuse happens only inside the current operation and must also be
+  // bound to the composite credential bytes. The persisted quick-unlock
+  // record intentionally keeps only the KDF context, never this fingerprint.
+  const operationContext = await argon2OperationContext(context, password);
   // A changed KDBX often keeps the same KDF parameters. If this unlock already
   // derived the exact result while checking the cached copy, reuse it instead
   // of running the same expensive Argon2 calculation a second time.
-  if (!quickMode && pendingSessionResult?.context === context
+  if (!quickMode && pendingSessionResult?.operationContext === operationContext
       && pendingSessionResult.result.byteLength === length) {
     lastUsedSessionResult = false;
     recordArgon2Timing('current-unlock', startedAt, 0);
@@ -177,7 +181,7 @@ async function argon2Impl(password, salt, memory, iterations, length, parallelis
   });
 
   if (pendingSessionResult) pendingSessionResult.result.fill(0);
-  pendingSessionResult = { context, result: new Uint8Array(hash) };
+  pendingSessionResult = { context, operationContext, result: new Uint8Array(hash) };
   lastUsedSessionResult = false;
   recordArgon2Timing('full', startedAt, performance.now() - deriveStartedAt);
 
@@ -223,6 +227,17 @@ async function argon2Context({ salt, memory, iterations, length, parallelism, ty
   const material = new Uint8Array(32 + saltBytes.byteLength);
   material.set(new Uint8Array(header), 0);
   material.set(saltBytes, 32);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', material));
+  material.fill(0);
+  return bytesToBase64(digest);
+}
+
+async function argon2OperationContext(context, password) {
+  const contextBytes = new TextEncoder().encode(context);
+  const passwordBytes = new Uint8Array(password);
+  const material = new Uint8Array(contextBytes.byteLength + passwordBytes.byteLength);
+  material.set(contextBytes, 0);
+  material.set(passwordBytes, contextBytes.byteLength);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', material));
   material.fill(0);
   return bytesToBase64(digest);

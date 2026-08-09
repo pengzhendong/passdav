@@ -4,7 +4,12 @@ import { MSG } from '../lib/messages.js';
 import { getAllCombinations, getFormSubmitButton, isVisible, isSafeFormAction, getForm, combinationsFromCustomFields } from './fields.js';
 import { getCustomFields } from './custom-fields.js';
 import { LOGIN_ICON_SVG, TOTP_ICON_SVG, calculateFieldIconSize } from './icon-assets.js';
-import { getPanelCopy, shouldFillSingleEntry } from './panel-copy.js';
+import {
+  getPanelCopy,
+  shouldFillSingleEntry,
+  shouldFillSingleTotpEntry,
+  totpCandidates,
+} from './panel-copy.js';
 import './banner.js'; // side-effect: wires up the save-credentials banner
 import './custom-fields-banner.js'; // side-effect: custom-fields picker (triggered by message)
 
@@ -96,9 +101,17 @@ function scanOnce() {
     if (customFields) combinations.push(...getAllCombinations());
   }
   for (const combo of combinations) {
-    const target = combo.username || combo.password || combo.totp || (combo.totpInputs && combo.totpInputs[0]);
-    if (!target || icons.has(target) || target.readOnly) continue;
-    injectIcon(target, combo, Boolean(combo.totp || combo.totpInputs));
+    const loginTarget = combo.username || combo.password;
+    if (loginTarget && !icons.has(loginTarget) && !loginTarget.readOnly) {
+      injectIcon(loginTarget, combo, false);
+    }
+
+    // Login and TOTP inputs can coexist in one detected combination. Give the
+    // TOTP field its own clock icon instead of letting the login icon mask it.
+    const totpTarget = combo.totp || (combo.totpInputs && combo.totpInputs[0]);
+    if (totpTarget && !icons.has(totpTarget) && !totpTarget.readOnly) {
+      injectIcon(totpTarget, combo, true);
+    }
   }
   pruneHiddenIcons();
   if (customFieldsState === 'idle') void loadCustomFields();
@@ -186,7 +199,7 @@ function injectIcon(field, combo, isTotp = false) {
       transition: opacity 120ms ease, transform 120ms ease;
     }
     button:hover, button:focus-visible { opacity: 1; transform: scale(1.06); }
-    button:focus-visible { outline: 2px solid #059669; outline-offset: 1px; }
+    button:focus-visible { outline: 2px solid #1f883d; outline-offset: 1px; }
     img { display: block; width: 100%; height: 100%; pointer-events: none; }
   `;
   const button = document.createElement('button');
@@ -204,8 +217,9 @@ function injectIcon(field, combo, isTotp = false) {
     e.stopPropagation();
     activeCombo = combo;
     if (isTotp) {
-      // TOTP icon: compute and fill directly (single or segmented)
-      void fillTOTP(combo);
+      // A TOTP-only page can match several accounts. Never silently choose
+      // the first one: fill directly only when exactly one candidate exists.
+      void openTotpPanel(field, combo);
     } else {
       openPanel(field);
     }
@@ -351,19 +365,68 @@ async function openPanel(field) {
   renderPanel(entries, field, { locked, error });
 }
 
-function renderPanel(entries, field, state = {}) {
+async function openTotpPanel(field, combo) {
+  closePanel();
+  panel = document.createElement('div');
+  panelAnchor = field;
+  panel.className = 'passdav-panel';
+  panel.innerHTML = '<div class="passdav-loading">PassDav…</div>';
+  positionPanel(field);
+  document.body.appendChild(panel);
+
+  let entries = [];
+  let locked = false;
+  let error = '';
+  try {
+    const response = await send(MSG.GET_ENTRIES_FOR_DOMAIN, { domain: location.href });
+    if (!response?.ok) throw new Error(response?.error || 'PassDav is unavailable.');
+    entries = Array.from(response.data?.entries || []);
+    locked = response.data?.locked === true;
+  } catch (cause) {
+    error = cause?.message || String(cause);
+  }
+
+  if (shouldFillSingleTotpEntry(entries, { locked, error })) {
+    closePanel();
+    await fillTOTP(combo, entries[0].id);
+    return;
+  }
+
+  renderPanel(entries, field, { locked, error }, {
+    kind: 'totp',
+    onSelect: async (entryId) => {
+      closePanel();
+      await fillTOTP(combo, entryId);
+    },
+  });
+}
+
+function renderPanel(entries, field, state = {}, options = {}) {
   if (!panel || !document.body.contains(field)) return;
   panel.innerHTML = '';
   const copy = getPanelCopy(entries.length, state);
+  const configuredTotpEntries = options.kind === 'totp' ? totpCandidates(entries) : [];
   const header = document.createElement('div');
   header.className = 'passdav-panel-header';
-  header.textContent = copy.header;
+  header.textContent = options.kind === 'totp' && !state.error && !state.locked
+    ? entries.length
+      ? `PassDav TOTP · ${configuredTotpEntries.length === entries.length
+        ? entries.length
+        : `${configuredTotpEntries.length}/${entries.length}`}`
+      : 'PassDav TOTP — no match'
+    : copy.header;
   panel.appendChild(header);
 
-  if (copy.hint) {
+  const totpHint = options.kind === 'totp' && !state.error && !state.locked
+    && entries.length && configuredTotpEntries.length < entries.length
+    ? 'Choose an account. “No TOTP” accounts need configuration in PassDav.'
+    : '';
+  if (copy.hint || totpHint) {
     const hint = document.createElement('div');
     hint.className = 'passdav-empty';
-    hint.textContent = copy.hint;
+    hint.textContent = totpHint || (options.kind === 'totp' && !state.error && !state.locked && !entries.length
+      ? 'No matching accounts have TOTP configured.'
+      : copy.hint);
     panel.appendChild(hint);
   }
 
@@ -389,20 +452,31 @@ function renderPanel(entries, field, state = {}) {
   }
 
   for (const e of entries) {
-    const row = document.createElement('div');
+    const row = document.createElement('button');
+    row.type = 'button';
     row.className = 'passdav-entry';
+    const totpUnavailable = options.kind === 'totp' && e.hasTotp !== true;
+    if (totpUnavailable) {
+      row.classList.add('passdav-entry-disabled');
+      row.setAttribute('aria-disabled', 'true');
+      row.disabled = true;
+    }
     const title = document.createElement('span');
     title.className = 'passdav-entry-title';
     title.textContent = e.title || '(untitled)';
     const user = document.createElement('span');
     user.className = 'passdav-entry-user';
-    user.textContent = e.username || '';
+    user.textContent = totpUnavailable
+      ? `${e.username || 'This account'} · No TOTP`
+      : e.username || '';
     row.append(title, user);
     row.addEventListener('mousedown', (ev) => ev.preventDefault()); // keep focus
-    row.addEventListener('click', (ev) => {
-      if (!ev.isTrusted) return;
-      void fillEntry(e.id);
-    });
+    if (!totpUnavailable) {
+      row.addEventListener('click', (ev) => {
+        if (!ev.isTrusted) return;
+        void (options.onSelect ? options.onSelect(e.id) : fillEntry(e.id));
+      });
+    }
     panel.appendChild(row);
   }
   positionPanel(field);
@@ -478,26 +552,16 @@ function selectLoginCombinationForPopup() {
  * @param {string} [entryId]   if given, fetch the code for this entry from the SW
  */
 async function fillTOTP(combo, entryId, fillToken = null, manualFillToken = '') {
+  if (!entryId) return false;
   fillToken ||= await beginFillSession();
   if (!fillToken) return false;
-  let code;
-  if (entryId) {
-      const res = await send(MSG.GET_TOTP_FOR_ENTRY, {
-        entryId,
-        url: location.href,
-        fillToken,
-        manualFillToken,
-      });
-    code = res?.data?.code;
-  } else {
-    // TOTP icon click: use the first matching entry's TOTP
-    const entries = (await send(MSG.GET_ENTRIES_FOR_DOMAIN, { domain: location.href }))?.data?.entries || [];
-    const withTotp = entries.find((e) => e.hasTotp);
-    if (withTotp) {
-      const res = await send(MSG.GET_TOTP_FOR_ENTRY, { entryId: withTotp.id, url: location.href, fillToken });
-      code = res?.data?.code;
-    }
-  }
+  const res = await send(MSG.GET_TOTP_FOR_ENTRY, {
+    entryId,
+    url: location.href,
+    fillToken,
+    manualFillToken,
+  });
+  const code = res?.data?.code;
   if (!code) return false;
 
   // segmented: split across the small inputs

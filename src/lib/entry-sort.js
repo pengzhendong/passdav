@@ -1,4 +1,4 @@
-import { matchesEntryUrl } from './url-match.js';
+import { matchesEntryUrl, parsePageUrl } from './url-match.js';
 
 const collator = new Intl.Collator(undefined, {
   numeric: true,
@@ -13,11 +13,19 @@ function compareText(left, right) {
   return collator.compare(a, b);
 }
 
+function entryUrls(entry) {
+  return Array.isArray(entry?.urls) && entry.urls.length ? entry.urls : [entry?.url];
+}
+
+function entryMatchesPage(entry, pageUrl) {
+  return entryUrls(entry).some((url) => matchesEntryUrl(url, pageUrl));
+}
+
 /** Return a new list with entries for the active page first, then natural title order. */
 export function sortEntriesForPage(entries, pageUrl) {
   return Array.from(entries || []).sort((a, b) => {
-    const aMatches = matchesEntryUrl(a?.url, pageUrl);
-    const bMatches = matchesEntryUrl(b?.url, pageUrl);
+    const aMatches = entryMatchesPage(a, pageUrl);
+    const bMatches = entryMatchesPage(b, pageUrl);
     if (aMatches !== bMatches) return aMatches ? -1 : 1;
 
     return compareText(a?.title, b?.title)
@@ -42,7 +50,7 @@ export function groupEntriesForPage(entries, pageUrl) {
   }
   return Array.from(groups, ([path, groupEntries]) => ({
     path,
-    hasPageMatch: groupEntries.some((entry) => matchesEntryUrl(entry?.url, pageUrl)),
+    hasPageMatch: groupEntries.some((entry) => entryMatchesPage(entry, pageUrl)),
     entries: sortEntriesForPage(groupEntries, pageUrl),
   })).sort((left, right) => {
     return groupDepth(left.path) - groupDepth(right.path)
@@ -59,13 +67,25 @@ export function filterEntriesForPopup(entries, pageUrl, query = '') {
   const normalizedQuery = String(query || '').toLowerCase().trim();
   if (normalizedQuery) {
     return source.filter((entry) =>
-      [entry?.title, entry?.username, entry?.url, entry?.group]
+      [entry?.title, entry?.username, ...(entryUrls(entry)), entry?.group]
         .some((value) => String(value || '').toLowerCase().includes(normalizedQuery)));
   }
 
   // A standalone unlock window has no active HTTP(S) page. Showing all entries
   // there is more useful than an unexplained empty list.
   if (!pageUrl) return source;
-  const matches = source.filter((entry) => matchesEntryUrl(entry?.url, pageUrl));
-  return matches.length ? matches : source;
+  const matches = source.filter((entry) => entryMatchesPage(entry, pageUrl));
+  if (!matches.length) return source;
+
+  // Keep direct origin matches first. This fallback mainly covers legacy
+  // entries that have not yet gone through origin-only normalization.
+  const page = parsePageUrl(pageUrl);
+  const related = source.filter((entry) => {
+    if (matches.includes(entry)) return false;
+    return entryUrls(entry).some((url) => {
+      const entryUrl = parsePageUrl(url);
+      return Boolean(page && entryUrl && entryUrl.hostname.toLowerCase() === page.hostname.toLowerCase());
+    });
+  });
+  return [...matches, ...related];
 }

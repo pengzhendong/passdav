@@ -8,6 +8,7 @@ export const MSG = {
   UNLOCK: 'unlock', // { password } -> { ok }
   QUICK_UNLOCK: 'quick-unlock', // reuse the trusted session-derived key; no password
   CREATE_VAULT: 'create-vault', // { password, passwordConfirmation, name } -> create + upload without overwrite
+  CHANGE_MASTER_PASSWORD: 'change-master-password', // { currentPassword, newPassword, passwordConfirmation } -> verify, backup, re-encrypt, upload, lock
   UNLOCK_PROGRESS: 'unlock-progress', // service worker -> popup, transient status; stage=local-ready reveals read-only cache
   LOCK: 'lock', // -> { ok }
   OPEN_UNLOCK_UI: 'open-unlock-ui', // content field panel -> securely open the extension popup
@@ -17,7 +18,18 @@ export const MSG = {
   GET_ALL_ENTRIES: 'all-entries', // -> metadata summaries; passwords are fetched one at a time
   GET_ENTRY_PASSWORD: 'entry-password', // { entryId } -> one password, extension UI only
   GET_ENTRY_EDITOR_DATA: 'entry-editor-data', // { entryId } -> editor fields (including masked TOTP config) + groups, extension UI only
+  GET_ENTRY_CREATE_DATA: 'entry-create-data', // -> groups for the trusted manual new-entry editor
+  CREATE_ENTRY_DETAILS: 'create-entry-details', // complete trusted-UI entry creation + encrypted WebDAV write
   UPDATE_ENTRY_DETAILS: 'update-entry-details', // edit title/user/password/url/group, extension UI only
+  DELETE_ENTRY: 'delete-entry', // { entryId } -> move entry to the KDBX recycle bin + encrypted WebDAV write
+  GET_RECYCLE_BIN: 'recycle-bin', // -> recycled entry summaries, extension UI only
+  RESTORE_RECYCLED_ENTRY: 'restore-recycled-entry', // { entryId } -> original group when available
+  GET_ENTRY_HISTORY: 'entry-history', // { entryId } -> non-secret revision summaries, extension UI only
+  RESTORE_ENTRY_HISTORY: 'restore-entry-history', // { entryId, revisionIndex, modifiedAt } -> encrypted write
+  GET_PASSWORD_HEALTH: 'password-health', // -> offline non-secret health report, extension UI only
+  GET_ENTRY_ATTACHMENT: 'entry-attachment', // { entryId, name } -> one base64 attachment, extension UI only
+  ADD_ENTRY_ATTACHMENTS: 'add-entry-attachments', // { entryId, attachments } -> encrypted write
+  REMOVE_ENTRY_ATTACHMENT: 'remove-entry-attachment', // { entryId, name } -> encrypted write
   GET_GROUPS: 'groups', // -> { ok, groups } (content-safe group summaries)
   BEGIN_FILL: 'begin-fill', // -> short-lived token bound to the requesting page/frame
   AUTHORIZE_MANUAL_FILL: 'authorize-manual-fill', // trusted popup -> one selected entry on the active tab

@@ -1,16 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesEntryUrl, canonicalPageUrl } from '../src/lib/url-match.js';
+import { matchesEntryUrl, canonicalPageUrl, normalizeUrlOrigin } from '../src/lib/url-match.js';
 import { isTotpFieldName, parseTotpSeed, totpValueFromFields } from '../src/lib/totp.js';
 import { assertSafeWebdavUrl, fetchKdbx, putKdbx, putNewKdbx, sameEntityTag } from '../src/lib/webdav.js';
 import { canUseCacheAfterRemoteError, remoteResultUsesCache } from '../src/lib/unlock-policy.js';
 import { chromeFaviconUrl, faviconFallback, faviconMimeType } from '../src/lib/favicon.js';
 import { LOGIN_ICON_SVG, TOTP_ICON_SVG, calculateFieldIconSize } from '../src/content/icon-assets.js';
-import { getPanelCopy, shouldFillSingleEntry } from '../src/content/panel-copy.js';
+import {
+  getPanelCopy,
+  shouldFillSingleEntry,
+  shouldFillSingleTotpEntry,
+  totpCandidates,
+} from '../src/content/panel-copy.js';
 import { filterEntriesForPopup, groupEntriesForPage, sortEntriesForPage } from '../src/lib/entry-sort.js';
 import { lockedViewModel, unlockInputModel } from '../src/lib/popup-state.js';
 import * as store from '../src/lib/kdbx-store.js';
 import { createFillSessionStore } from '../src/lib/fill-session.js';
+import { estimatePasswordStrength, generatePassword } from '../src/lib/password-generator.js';
+import { addPasswordHistoryEntry, normalizePasswordHistory, PASSWORD_HISTORY_TTL_MS } from '../src/lib/password-history.js';
+import { assessPassword } from '../src/lib/password-health.js';
 import {
   clearArgon2Session,
   commitArgon2Session,
@@ -88,15 +96,34 @@ test('field icon fills directly only for one available matching entry', () => {
   assert.equal(shouldFillSingleEntry(1, { error: 'Worker stopped' }), false);
 });
 
-test('URL matching is directional and respects protocol and path', () => {
-  assert.equal(matchesEntryUrl('https://example.com', 'https://login.example.com/sign-in'), true);
+test('TOTP selection filters configured accounts and never treats multiple accounts as one', () => {
+  const entries = [
+    { id: 'first', username: 'one', hasTotp: true },
+    { id: 'second', username: 'two', hasTotp: false },
+    { id: 'third', username: 'three', hasTotp: true },
+  ];
+  const candidates = totpCandidates(entries);
+  assert.deepEqual(candidates.map((entry) => entry.id), ['first', 'third']);
+  assert.equal(shouldFillSingleTotpEntry(entries), false);
+  assert.equal(shouldFillSingleTotpEntry([candidates[0]]), true);
+  assert.equal(shouldFillSingleTotpEntry([{ id: 'missing', hasTotp: false }]), false);
+  assert.equal(shouldFillSingleTotpEntry([candidates[0]], { locked: true }), false);
+});
+
+test('URL matching ignores paths but preserves origin and subdomain boundaries', () => {
+  assert.equal(matchesEntryUrl('https://example.com', 'https://login.example.com/sign-in'), false);
   assert.equal(matchesEntryUrl('https://login.example.com', 'https://example.com/sign-in'), false);
   assert.equal(matchesEntryUrl('https://example.com/login', 'https://example.com/login/next'), true);
-  assert.equal(matchesEntryUrl('https://example.com/login', 'https://example.com/account'), false);
+  assert.equal(matchesEntryUrl('https://example.com/login', 'https://example.com/account'), true);
   assert.equal(matchesEntryUrl('https://example.com/login/*', 'https://example.com/login/step-2'), true);
+  assert.equal(matchesEntryUrl('https://www.example.com/login', 'https://example.com/account'), true);
   assert.equal(matchesEntryUrl('http://example.com', 'https://example.com'), false);
   assert.equal(matchesEntryUrl('https://example.com:8443', 'https://example.com:9443'), false);
+  assert.equal(matchesEntryUrl('https://example.com', 'https://example.com:8443'), false);
   assert.equal(matchesEntryUrl('https://*.example.com', 'https://example.com'), true);
+  assert.equal(matchesEntryUrl('https://*.example.com', 'https://login.example.com'), true);
+  assert.equal(normalizeUrlOrigin('github.com/login?next=/settings#form'), 'https://github.com');
+  assert.equal(normalizeUrlOrigin('https://example.com:8443/account'), 'https://example.com:8443');
   assert.equal(canonicalPageUrl('https://example.com/path?a=secret#fragment'), 'https://example.com/path');
 });
 
@@ -161,10 +188,11 @@ test('popup defaults to the active site, falls back to all entries, and searches
   const entries = [
     { id: '1', title: 'Current', username: 'one', group: 'Vault', url: 'https://example.com' },
     { id: '2', title: 'Other', username: 'two', group: 'Vault/Work', url: 'https://other.example' },
+    { id: '3', title: 'Same host path', username: 'three', group: 'Vault', url: 'https://login.example.com/account' },
   ];
   assert.deepEqual(
     filterEntriesForPopup(entries, 'https://login.example.com/sign-in').map((entry) => entry.id),
-    ['1'],
+    ['3'],
   );
   assert.deepEqual(
     filterEntriesForPopup(entries, 'https://login.example.com/sign-in', 'Other').map((entry) => entry.id),
@@ -172,9 +200,9 @@ test('popup defaults to the active site, falls back to all entries, and searches
   );
   assert.deepEqual(
     filterEntriesForPopup(entries, 'https://unknown.example/sign-in').map((entry) => entry.id),
-    ['1', '2'],
+    ['1', '2', '3'],
   );
-  assert.deepEqual(filterEntriesForPopup(entries, '').map((entry) => entry.id), ['1', '2']);
+  assert.deepEqual(filterEntriesForPopup(entries, '').map((entry) => entry.id), ['1', '2', '3']);
 });
 
 test('locked popup stays quiet when ready and exposes one unlock action', () => {
@@ -351,6 +379,37 @@ test('KDBX store reads fields, supports keyfiles, and serializes ArrayBuffer', a
   assert.ok(store.getAllEntries().length > 0);
   const summaries = store.getAllEntrySummaries();
   assert.equal('password' in summaries[0], false);
+  const manualId = await store.addEntry({
+    title: 'manual entry',
+    username: 'manual-user',
+    password: 'manual-password',
+    url: 'https://manual.example/login',
+    additionalUrls: ['https://accounts.manual.example/sign-in'],
+    notes: 'created from the trusted editor',
+    groupId: store.getGroups()[0]?.id,
+    totp: 'JBSWY3DPEHPK3PXP',
+    attributes: [{ name: 'Account ID', value: 'abc-123', protected: true }],
+  });
+  const manualEntry = store.getEntryById(manualId);
+  assert.equal(manualEntry?.notes, 'created from the trusted editor');
+  assert.equal(manualEntry?.totp, 'JBSWY3DPEHPK3PXP');
+  assert.equal(manualEntry?.url, 'https://manual.example');
+  assert.deepEqual(manualEntry?.additionalUrls, ['https://accounts.manual.example']);
+  assert.equal(store.entryMatchesUrl(manualId, 'https://accounts.manual.example/sign-in'), true);
+  assert.deepEqual(store.getEntryAdditionalAttributes(manualId), [
+    { name: 'Account ID', value: 'abc-123', protected: true },
+  ]);
+  await store.deleteEntryToRecycleBin(manualId);
+  assert.equal(store.getAllEntrySummaries().some((entry) => entry.id === manualId), false);
+  assert.equal(store.getGroups().some((group) => /recycle bin/i.test(group.path)), false);
+  assert.equal(store.entryMatchesUrl(manualId, 'https://manual.example/login'), false);
+  assert.equal(store.getEntryById(manualId), null);
+  assert.equal(store.getEntryAdditionalAttributes(manualId), null);
+  assert.equal(store.getEntryMetadata(manualId), null);
+  assert.equal(store.getRecycledEntrySummaries().some((entry) => entry.id === manualId), true);
+  await store.restoreRecycledEntry(manualId);
+  assert.equal(store.getEntryById(manualId)?.title, 'manual entry');
+  await store.deleteEntryToRecycleBin(manualId);
   const addedId = await store.addEntry({
     title: 'passdav round trip',
     username: 'before',
@@ -365,14 +424,17 @@ test('KDBX store reads fields, supports keyfiles, and serializes ArrayBuffer', a
     password: 'changed secret',
     url: 'https://example.com/account',
     notes: 'A useful note',
+    additionalUrls: ['https://signin.example.net/auth'],
     ...(targetGroup ? { groupId: targetGroup.id } : {}),
   });
   const edited = store.getEntryById(addedId);
   assert.equal(edited.title, 'edited entry');
   assert.equal(edited.username, 'after');
   assert.equal(edited.password, 'changed secret');
-  assert.equal(edited.url, 'https://example.com/account');
+  assert.equal(edited.url, 'https://example.com');
   assert.equal(edited.notes, 'A useful note');
+  assert.deepEqual(edited.additionalUrls, ['https://signin.example.net']);
+  assert.equal(store.entryMatchesUrl(addedId, 'https://signin.example.net/auth'), true);
   if (targetGroup) assert.equal(edited.groupId, targetGroup.id);
   const metadata = store.getEntryMetadata(addedId);
   assert.equal(metadata.uuid.base64, addedId);
@@ -382,6 +444,15 @@ test('KDBX store reads fields, supports keyfiles, and serializes ArrayBuffer', a
   assert.match(metadata.modifiedAt, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(metadata.attachments.length, 0);
   assert.equal(typeof metadata.historyCount, 'number');
+  await store.addEntryAttachments(addedId, [{
+    name: 'recovery.txt',
+    base64: Buffer.from('offline recovery note').toString('base64'),
+  }]);
+  assert.equal(store.getEntryMetadata(addedId).attachments[0].name, 'recovery.txt');
+  assert.equal(
+    Buffer.from(store.getEntryAttachment(addedId, 'recovery.txt').base64, 'base64').toString(),
+    'offline recovery note',
+  );
   await store.updateEntry(addedId, {
     attributes: [
       { name: 'Account ID', value: '12345', protected: false },
@@ -407,11 +478,14 @@ test('KDBX store reads fields, supports keyfiles, and serializes ArrayBuffer', a
   store.clear();
   await store.loadVault(saved.buffer, 'demo', readFixture('demo.key'));
   const reopened = store.getEntryById(addedId);
+  assert.equal(store.getAllEntrySummaries().some((entry) => entry.id === manualId), false);
   assert.equal(reopened?.title, 'edited entry');
   assert.equal(reopened?.username, 'after');
   assert.equal(reopened?.password, 'changed secret');
-  assert.equal(reopened?.url, 'https://example.com/account');
+  assert.equal(reopened?.url, 'https://example.com');
   assert.equal(reopened?.notes, 'A useful note');
+  assert.deepEqual(reopened?.additionalUrls, ['https://signin.example.net']);
+  assert.equal(store.getEntryMetadata(addedId).attachments[0].name, 'recovery.txt');
   if (targetGroup) assert.equal(reopened?.groupId, targetGroup.id);
   assert.deepEqual(store.getEntryAdditionalAttributes(addedId), [
     { name: 'Account ID', value: '12345', protected: false },
@@ -426,6 +500,25 @@ test('KDBX store reads fields, supports keyfiles, and serializes ArrayBuffer', a
   assert.equal(store.getAllEntrySummaries().find((entry) => entry.id === addedId)?.hasTotp, true);
   await store.setEntryTotp(addedId, '');
   assert.equal(store.getAllEntrySummaries().find((entry) => entry.id === addedId)?.hasTotp, false);
+  await store.removeEntryAttachment(addedId, 'recovery.txt');
+  assert.equal(store.getEntryMetadata(addedId).attachments.length, 0);
+
+  const historyId = await store.addEntry({
+    title: 'history original', username: 'history-user', password: 'history-secret', url: 'https://history.example',
+  });
+  await store.updateEntry(historyId, { title: 'history current', password: 'changed-history-secret' });
+  const history = store.getEntryHistory(historyId);
+  assert.equal(history[0].title, 'history original');
+  await store.restoreEntryHistory(historyId, history[0].index, history[0].modifiedAt);
+  assert.equal(store.getEntryById(historyId).title, 'history original');
+  assert.ok(store.getEntryHistory(historyId).length >= 2);
+
+  const reusedId = await store.addEntry({
+    title: 'reused password', username: 'duplicate', password: 'changed secret', url: 'https://duplicate.example',
+  });
+  const report = store.getPasswordHealthReport(new Date('2030-01-01T00:00:00Z'));
+  assert.ok(report.reused >= 2);
+  assert.ok(report.issues.some((item) => item.id === reusedId && item.kinds.includes('reused')));
   await assert.rejects(() =>
     store.loadVault(readFixture('Argon2.kdbx'), 'wrong password', readFixture('demo.key')));
   assert.equal(store.isLoaded(), true);
@@ -452,16 +545,127 @@ test('new databases use browser-safe Argon2id settings and can be reopened', asy
   iconEntry.fields.set('Title', 'Embedded icon');
   iconEntry.fields.set('URL', 'https://icon.example');
   iconEntry.customIcon = iconId;
+  const legacyEntry = created.db.createEntry(created.db.getDefaultGroup());
+  legacyEntry.fields.set('Title', 'Legacy paths');
+  legacyEntry.fields.set('URL', 'https://github.com/login?next=/settings#form');
+  legacyEntry.fields.set('KP2A_URL', 'https://github.com/session');
+  legacyEntry.fields.set('KP2A_URL_1', 'https://gist.github.com/auth');
+  legacyEntry.pushHistory();
+  legacyEntry.fields.set('URL', 'https://github.com/settings/password');
   store.activateVault(created);
   assert.equal(store.isLoaded(), true);
   const popupData = store.getAllEntrySummariesForUi();
   const iconSummary = popupData.entries.find((entry) => entry.title === 'Embedded icon');
   assert.equal(iconSummary.customIconId, iconId.id);
   assert.match(popupData.customIcons[iconId.id], /^data:image\/png;base64,/);
+  assert.deepEqual(store.previewUrlOriginNormalization(), { entries: 1, revisions: 1 });
+  const normalized = store.normalizeAllEntryUrlsToOrigins();
+  assert.equal(normalized.entries, 1);
+  assert.equal(normalized.revisions, 1);
+  assert.equal(store.getEntryById(legacyEntry.uuid.id).url, 'https://github.com');
+  assert.deepEqual(store.getEntryById(legacyEntry.uuid.id).additionalUrls, ['https://gist.github.com']);
+  assert.equal(legacyEntry.history[0].fields.get('URL').getText(), 'https://github.com');
+  assert.deepEqual(store.previewUrlOriginNormalization(), { entries: 0, revisions: 0 });
   store.clear();
   await store.loadVault(created.buffer, 'a long test passphrase');
   assert.equal(store.isLoaded(), true);
   store.clear();
+});
+
+test('WebDAV three-way merge accepts disjoint changes and rejects same-entry changes', async () => {
+  await ensureArgon2();
+  const password = 'three way merge test passphrase';
+  const created = await store.prepareNewVault(password, 'Merge Test');
+  store.activateVault(created);
+  const localId = await store.addEntry({
+    title: 'local base', username: 'local', password: 'local-secret', url: 'https://local.example',
+  });
+  const remoteId = await store.addEntry({
+    title: 'remote base', username: 'remote', password: 'remote-secret', url: 'https://remote.example',
+  });
+  const base = await store.serializeVault();
+
+  const localCandidate = await store.prepareVault(base.buffer.slice(0), password);
+  const remoteCandidate = await store.prepareVault(base.buffer.slice(0), password);
+  store.activateVault(localCandidate);
+  await store.updateEntry(localId, { title: 'local changed' });
+  const remoteEntry = [...remoteCandidate.db.getDefaultGroup().allEntries()]
+    .find((entry) => entry.uuid.id === remoteId);
+  remoteEntry.pushHistory();
+  remoteEntry.fields.set('Title', 'remote changed');
+  remoteEntry.times.lastModTime = new Date(Date.now() + 2000);
+  const remoteBuffer = await remoteCandidate.db.save();
+
+  const merged = await store.mergeRemoteVaultSafely(base.buffer.slice(0), remoteBuffer.slice(0), '"remote-2"');
+  assert.ok(merged.localChanges >= 1);
+  assert.ok(merged.remoteChanges >= 1);
+  assert.equal(store.getEntryById(localId).title, 'local changed');
+  assert.equal(store.getEntryById(remoteId).title, 'remote changed');
+  assert.equal(store.getEtag(), '"remote-2"');
+
+  const conflictLocal = await store.prepareVault(base.buffer.slice(0), password);
+  const conflictRemote = await store.prepareVault(base.buffer.slice(0), password);
+  store.activateVault(conflictLocal);
+  await store.updateEntry(localId, { title: 'local conflict' });
+  const conflictingRemoteEntry = [...conflictRemote.db.getDefaultGroup().allEntries()]
+    .find((entry) => entry.uuid.id === localId);
+  conflictingRemoteEntry.pushHistory();
+  conflictingRemoteEntry.fields.set('Title', 'remote conflict');
+  conflictingRemoteEntry.times.lastModTime = new Date(Date.now() + 3000);
+  const conflictingRemoteBuffer = await conflictRemote.db.save();
+  await assert.rejects(
+    () => store.mergeRemoteVaultSafely(
+      base.buffer.slice(0),
+      conflictingRemoteBuffer.slice(0),
+      '"remote-3"',
+    ),
+    /manual review.*entry/,
+  );
+  store.clear();
+});
+
+test('master password change verifies the current password and produces a reopenable KDBX', async () => {
+  await ensureArgon2();
+  const originalPassword = 'original test passphrase';
+  const newPassword = 'replacement test passphrase';
+  const created = await store.prepareNewVault(originalPassword, 'Password Change');
+  store.activateVault(created);
+  await assert.rejects(
+    () => store.prepareMasterPasswordChange(created.buffer.slice(0), 'wrong password', newPassword),
+    /could not unlock/,
+  );
+
+  const changed = await store.prepareMasterPasswordChange(
+    created.buffer.slice(0),
+    originalPassword,
+    newPassword,
+  );
+  assert.ok(changed.buffer.byteLength > 0);
+  const stillOld = await store.serializeVault();
+  store.clear();
+  await assert.rejects(() => store.loadVault(stillOld.buffer.slice(0), newPassword));
+  await store.loadVault(stillOld.buffer.slice(0), originalPassword);
+  store.clear();
+  await assert.rejects(() => store.loadVault(changed.buffer.slice(0), originalPassword));
+  await store.loadVault(changed.buffer.slice(0), newPassword);
+  assert.equal(store.isLoaded(), true);
+  store.clear();
+});
+
+test('master password change preserves the existing keyfile requirement', async () => {
+  await ensureArgon2();
+  const source = readFixture('Argon2.kdbx');
+  const newPassword = 'replacement keyfile passphrase';
+  await store.loadVault(source.slice(0), 'demo', readFixture('demo.key'));
+  const changed = await store.prepareMasterPasswordChange(source.slice(0), 'demo', newPassword);
+  store.clear();
+
+  await assert.rejects(() => store.loadVault(changed.buffer.slice(0), newPassword));
+  await store.loadVault(changed.buffer.slice(0), newPassword, readFixture('demo.key'));
+  assert.equal(store.isLoaded(), true);
+  store.clear();
+  await assert.rejects(() =>
+    store.loadVault(changed.buffer.slice(0), 'demo', readFixture('demo.key')));
 });
 
 test('embedded Argon2 unlocks both Argon2d and Argon2id KDBX 4 vaults', async () => {
@@ -610,4 +814,75 @@ test('fill sessions are bound to a page/frame, expire, and have limited uses', (
   const expired = sessions.issue(binding, 1);
   time += 101;
   assert.equal(sessions.consume(expired, binding), false);
+});
+
+test('password generator uses every enabled group and enforces safe bounds', () => {
+  const password = generatePassword({ length: 64 });
+  assert.equal(password.length, 64);
+  assert.match(password, /[a-z]/);
+  assert.match(password, /[A-Z]/);
+  assert.match(password, /[0-9]/);
+  assert.match(password, /[!@#$%^&*_=+\/-]/);
+  assert.throws(() => generatePassword({ length: 7 }), /between 8 and 128/);
+  assert.throws(
+    () => generatePassword({ lowercase: false, uppercase: false, digits: false, symbols: false }),
+    /at least one/,
+  );
+  const ruled = generatePassword({
+    length: 20,
+    symbolsCharacters: '@#',
+    excludeAmbiguous: true,
+    excludeCharacters: 'xX7',
+    unique: true,
+  });
+  assert.equal(new Set(ruled).size, ruled.length);
+  assert.doesNotMatch(ruled, /[Il1O0oxX7]/);
+  assert.match(ruled, /[@#]/);
+  assert.throws(
+    () => generatePassword({ length: 20, lowercase: false, uppercase: false, symbols: false, unique: true }),
+    /at most 10/,
+  );
+});
+
+test('offline password health detects common patterns without external lookups', () => {
+  const common = assessPassword('password1');
+  const strong = assessPassword('bY7!sQ2@vN8#kR4$zT6%');
+  assert.equal(common.level, 'weak');
+  assert.ok(common.reasons.includes('Common password'));
+  assert.equal(strong.level, 'strong');
+  assert.ok(strong.score > common.score);
+});
+
+test('password strength reflects generated length and character pool entropy', () => {
+  const weak = estimatePasswordStrength({
+    length: 8,
+    lowercase: false,
+    uppercase: false,
+    digits: true,
+    symbols: false,
+  });
+  const fair = estimatePasswordStrength({ length: 8 });
+  const strong = estimatePasswordStrength({ length: 24 });
+  assert.equal(weak.level, 'weak');
+  assert.equal(fair.level, 'fair');
+  assert.equal(strong.level, 'strong');
+  assert.ok(weak.score < fair.score);
+  assert.ok(fair.score < strong.score);
+  assert.equal(strong.score, 100);
+});
+
+test('generated password history is deduplicated, bounded, and expires', () => {
+  const now = 2_000_000_000_000;
+  const history = Array.from({ length: 12 }, (_, index) => ({
+    password: `password-${index}`,
+    copiedAt: now - index,
+  }));
+  assert.equal(normalizePasswordHistory(history, now).length, 10);
+
+  const refreshed = addPasswordHistoryEntry(history, 'password-5', now);
+  assert.equal(refreshed[0].password, 'password-5');
+  assert.equal(refreshed.filter((item) => item.password === 'password-5').length, 1);
+  assert.deepEqual(normalizePasswordHistory([
+    { password: 'expired-password', copiedAt: now - PASSWORD_HISTORY_TTL_MS - 1 },
+  ], now), []);
 });

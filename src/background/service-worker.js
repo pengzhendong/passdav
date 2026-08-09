@@ -355,12 +355,19 @@ async function handle(msg, sender) {
       }
       clearFillCapabilities();
       await markActivity();
+      let urlNormalization = { entries: 0, revisions: 0, urls: 0 };
+      const pendingUrlNormalization = store.previewUrlOriginNormalization();
+      if (remoteWriteEnabled && pendingUrlNormalization.entries > 0) {
+        notifyUnlockProgress('正在整理 Vault URL…');
+        urlNormalization = await queueVaultWrite(() => store.normalizeAllEntryUrlsToOrigins());
+      }
       if (quickUnlock) notifyUnlockProgress('快速解锁完成。');
       const argon2 = consumeArgon2Timings();
       return {
         unlocked: true,
         readOnly: !remoteWriteEnabled,
         quickUnlock,
+        urlNormalization,
         timings: {
           totalMs: Math.round(performance.now() - unlockStartedAt),
           webdavMs: Math.round(vaultOutcome.elapsedMs),
@@ -388,6 +395,11 @@ async function handle(msg, sender) {
       return queueVaultCreation(msg);
     }
 
+    case MSG.CHANGE_MASTER_PASSWORD: {
+      requireExtensionUi(sender);
+      return queueMasterPasswordChange(msg);
+    }
+
     case MSG.GET_ALL_ENTRIES:
       requireExtensionUi(sender);
       return store.getAllEntrySummariesForUi();
@@ -412,6 +424,7 @@ async function handle(msg, sender) {
           title: entry.title,
           username: entry.username,
           url: entry.url,
+          additionalUrls: entry.additionalUrls || [],
           notes: entry.notes,
           groupId: entry.groupId,
           hasPassword: Boolean(entry.password),
@@ -420,8 +433,45 @@ async function handle(msg, sender) {
         },
         attributes: store.getEntryAdditionalAttributes(entryId) || [],
         metadata: store.getEntryMetadata(entryId),
+        history: store.getEntryHistory(entryId) || [],
         groups: store.getGroups(),
       };
+    }
+
+    case MSG.GET_ENTRY_CREATE_DATA: {
+      requireExtensionUi(sender);
+      if (!store.isLoaded()) throw new Error('Unlock the Vault before creating an entry');
+      await markActivity();
+      return { groups: store.getGroups() };
+    }
+
+    case MSG.CREATE_ENTRY_DETAILS: {
+      requireExtensionUi(sender);
+      const title = boundedString(msg.title, 'title');
+      const username = boundedString(msg.username, 'username');
+      const password = boundedString(msg.password, 'password');
+      const url = boundedString(msg.url, 'URL');
+      const additionalUrls = normalizeAdditionalUrls(msg.additionalUrls);
+      const notes = boundedString(msg.notes, 'notes');
+      const groupId = boundedString(msg.groupId, 'group id');
+      const attributes = normalizeAdditionalAttributes(msg.attributes);
+      const totp = boundedString(msg.totpValue || '', 'TOTP secret').trim();
+      if (totp.length > 8192) throw new Error('TOTP value is too long');
+      if (totp && !parseTotpSeed(totp)) {
+        throw new Error('Invalid TOTP secret. Paste a Base32 secret or an otpauth:// URI.');
+      }
+      const id = await queueVaultWrite(() => store.addEntry({
+        title,
+        username,
+        password,
+        url,
+        additionalUrls,
+        notes,
+        groupId,
+        totp,
+        attributes,
+      }));
+      return { created: true, entryId: id };
     }
 
     case MSG.UPDATE_ENTRY_DETAILS: {
@@ -430,10 +480,11 @@ async function handle(msg, sender) {
       const title = boundedString(msg.title, 'title');
       const username = boundedString(msg.username, 'username');
       const url = boundedString(msg.url, 'URL');
+      const additionalUrls = normalizeAdditionalUrls(msg.additionalUrls);
       const notes = boundedString(msg.notes, 'notes');
       const groupId = boundedString(msg.groupId, 'group id');
       const attributes = normalizeAdditionalAttributes(msg.attributes);
-      const fields = { title, username, url, notes, groupId, attributes };
+      const fields = { title, username, url, additionalUrls, notes, groupId, attributes };
       if (msg.passwordChanged === true) fields.password = boundedString(msg.password, 'password');
       const totpAction = msg.totpAction || 'keep';
       if (!['keep', 'set', 'remove'].includes(totpAction)) throw new Error('Invalid TOTP action');
@@ -448,6 +499,87 @@ async function handle(msg, sender) {
       }
       const updated = await queueVaultWrite(() => store.updateEntry(entryId, fields));
       return { updated: updated !== false };
+    }
+
+    case MSG.DELETE_ENTRY: {
+      requireExtensionUi(sender);
+      const entryId = boundedString(msg.entryId, 'entry id');
+      await queueVaultWrite(() => store.deleteEntryToRecycleBin(entryId));
+      return { deleted: true, recycled: true };
+    }
+
+    case MSG.GET_RECYCLE_BIN:
+      requireExtensionUi(sender);
+      if (!store.isLoaded()) throw new Error('Unlock the Vault to view the recycle bin');
+      await markActivity();
+      return { entries: store.getRecycledEntrySummaries() };
+
+    case MSG.RESTORE_RECYCLED_ENTRY: {
+      requireExtensionUi(sender);
+      const entryId = boundedString(msg.entryId, 'entry id');
+      await queueVaultWrite(() => store.restoreRecycledEntry(entryId));
+      return { restored: true };
+    }
+
+    case MSG.GET_ENTRY_HISTORY: {
+      requireExtensionUi(sender);
+      const entryId = boundedString(msg.entryId, 'entry id');
+      const history = store.getEntryHistory(entryId);
+      if (!history) throw new Error('Entry not found');
+      await markActivity();
+      return { history };
+    }
+
+    case MSG.GET_PASSWORD_HEALTH:
+      requireExtensionUi(sender);
+      if (!store.isLoaded()) throw new Error('Unlock the Vault to run the offline health report');
+      await markActivity();
+      return store.getPasswordHealthReport();
+
+    case MSG.GET_ENTRY_ATTACHMENT: {
+      requireExtensionUi(sender);
+      const entryId = boundedString(msg.entryId, 'entry id');
+      const name = boundedString(msg.name, 'attachment name');
+      const attachment = store.getEntryAttachment(entryId, name);
+      if (!attachment) throw new Error('Attachment not found');
+      await markActivity();
+      return attachment;
+    }
+
+    case MSG.ADD_ENTRY_ATTACHMENTS: {
+      requireExtensionUi(sender);
+      const entryId = boundedString(msg.entryId, 'entry id');
+      if (!Array.isArray(msg.attachments) || msg.attachments.length > 10) {
+        throw new Error('Invalid attachment list');
+      }
+      const encodedTotal = msg.attachments.reduce(
+        (total, attachment) => total + (typeof attachment?.base64 === 'string' ? attachment.base64.length : 0),
+        0,
+      );
+      if (encodedTotal > 14 * 1024 * 1024) throw new Error('Attachments exceed the 10 MB batch limit');
+      const attachments = msg.attachments.map((attachment, index) => ({
+        name: boundedString(attachment?.name, `attachment ${index + 1} name`),
+        base64: boundedAttachmentData(attachment?.base64, `attachment ${index + 1} data`),
+      }));
+      await queueVaultWrite(() => store.addEntryAttachments(entryId, attachments));
+      return { added: attachments.length };
+    }
+
+    case MSG.REMOVE_ENTRY_ATTACHMENT: {
+      requireExtensionUi(sender);
+      const entryId = boundedString(msg.entryId, 'entry id');
+      const name = boundedString(msg.name, 'attachment name');
+      await queueVaultWrite(() => store.removeEntryAttachment(entryId, name));
+      return { removed: true };
+    }
+
+    case MSG.RESTORE_ENTRY_HISTORY: {
+      requireExtensionUi(sender);
+      const entryId = boundedString(msg.entryId, 'entry id');
+      const revisionIndex = Number(msg.revisionIndex);
+      const modifiedAt = boundedString(msg.modifiedAt || '', 'revision timestamp');
+      await queueVaultWrite(() => store.restoreEntryHistory(entryId, revisionIndex, modifiedAt));
+      return { restored: true };
     }
 
     case MSG.GET_ENTRIES_FOR_DOMAIN: {
@@ -771,6 +903,12 @@ function boundedString(value, label) {
   return value;
 }
 
+function boundedAttachmentData(value, label) {
+  if (typeof value !== 'string') throw new Error(`${label} must be text`);
+  if (value.length > 7 * 1024 * 1024) throw new Error(`${label} is too large`);
+  return value;
+}
+
 function normalizeAdditionalAttributes(value) {
   if (!Array.isArray(value)) throw new Error('Additional attributes must be a list');
   if (value.length > 100) throw new Error('Too many additional attributes');
@@ -779,6 +917,16 @@ function normalizeAdditionalAttributes(value) {
     const attributeValue = boundedString(attribute?.value, `${name || `attribute ${index + 1}`} value`);
     return { name, value: attributeValue, protected: attribute?.protected === true };
   });
+}
+
+function normalizeAdditionalUrls(value) {
+  if (!Array.isArray(value)) throw new Error('Additional URLs must be a list');
+  if (value.length > 32) throw new Error('Too many additional URLs');
+  return value.map((url, index) => {
+    const result = boundedString(url, `additional URL ${index + 1}`).trim();
+    if (result.length > 8192) throw new Error(`Additional URL ${index + 1} is too long`);
+    return result;
+  }).filter(Boolean);
 }
 
 function normalizeCustomFields(value) {
@@ -916,6 +1064,7 @@ function queueVaultWrite(mutate) {
       readOnlyReason = '';
       await cred.lock();
       if ([409, 412, 423].includes(error?.status)) {
+        if (error?.code === 'MERGE_CONFLICT') throw new Error(error.message);
         throw new Error('Vault changed on the server; locked without overwriting the newer file');
       }
       throw new Error(
@@ -999,6 +1148,95 @@ function queueVaultCreation(msg) {
   return task;
 }
 
+function queueMasterPasswordChange(msg) {
+  const previousWrites = withTimeout(
+    persistQueue,
+    60 * 1000,
+    'A previous Vault write is still in progress. Try again after it finishes.',
+  );
+  const run = async () => {
+    if (!store.isLoaded()) throw new Error('Unlock the Vault before changing its master password');
+    if (!remoteWriteEnabled) {
+      throw new Error(readOnlyReason || 'The current Vault session is read-only');
+    }
+    const currentPassword = boundedString(msg.currentPassword, 'current master password');
+    const newPassword = boundedString(msg.newPassword, 'new master password');
+    const confirmation = boundedString(msg.passwordConfirmation, 'master password confirmation');
+    if (!currentPassword) throw new Error('Enter the current master password');
+    if (newPassword !== confirmation) throw new Error('The two new master passwords do not match');
+    if (currentPassword === newPassword) throw new Error('Choose a new master password');
+    if (Array.from(newPassword).length < 12) {
+      throw new Error('Use a new master password or passphrase with at least 12 characters');
+    }
+
+    await markActivity();
+    const cfg = await cred.getConfig();
+    const auth = await cred.getWebdavAuth();
+    if (!auth) throw new Error('No WebDAV credentials for password change');
+    const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);
+    const activeEtag = store.getEtag();
+    if (!activeEtag) throw new Error('The current Vault has no ETag; refusing an unsafe overwrite');
+
+    // Download the exact encrypted version that will be replaced. Its ETag
+    // both detects a stale unlocked session and protects the final PUT.
+    const remote = await fetchKdbx(fullUrl, auth);
+    if (!remote.buffer || !remote.etag) {
+      throw new Error('WebDAV did not return the current encrypted Vault and ETag');
+    }
+    if (!sameEntityTag(remote.etag, activeEtag)) {
+      await lockAfterSensitiveWrite();
+      throw new Error('Vault changed on the server; locked without changing its password');
+    }
+
+    consumeArgon2Timings();
+    discardPendingArgon2Session();
+    await ensureArgon2();
+    let prepared;
+    try {
+      prepared = await runArgon2Operation(() =>
+        store.prepareMasterPasswordChange(remote.buffer, currentPassword, newPassword));
+    } finally {
+      // The newly derived result is useful only for the save/reopen proof. It
+      // must never become Quick Unlock material before the remote PUT succeeds.
+      discardPendingArgon2Session();
+    }
+
+    // A password change must have a recoverable old encrypted KDBX before the
+    // remote file is touched. A duplicate ETag means that backup already exists.
+    await saveVaultBackup(fullUrl, remote.buffer, remote.etag, 'before-password-change');
+
+    let putStarted = false;
+    try {
+      putStarted = true;
+      const uploaded = await putKdbx(fullUrl, auth, prepared.buffer, remote.etag);
+      await safeSaveCachedVault(fullUrl, prepared.buffer, uploaded.etag || null);
+      await lockAfterSensitiveWrite();
+      return { changed: true, locked: true, backupCreated: true };
+    } catch (error) {
+      if (putStarted) await lockAfterSensitiveWrite();
+      if ([409, 412, 423].includes(error?.status)) {
+        throw new Error('Vault changed on the server; locked without overwriting the newer file');
+      }
+      throw new Error(
+        `Password change could not be confirmed, so PassDav locked the Vault. ` +
+        `${error?.message || String(error)}`,
+      );
+    }
+  };
+  const task = previousWrites.then(run);
+  persistQueue = task.catch(() => {});
+  return task;
+}
+
+async function lockAfterSensitiveWrite() {
+  sessionGeneration += 1;
+  store.clear();
+  clearFillCapabilities();
+  remoteWriteEnabled = false;
+  readOnlyReason = '';
+  await Promise.allSettled([cred.lock(), clearArgon2Session()]);
+}
+
 async function persistVaultNow() {
   if (!store.isLoaded()) throw new Error('Vault not loaded');
   const cfg = await cred.getConfig();
@@ -1007,13 +1245,46 @@ async function persistVaultNow() {
   const { buffer, etag } = await runArgon2Operation(() => store.serializeVault());
   const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);
   const previous = await safeGetCachedVault(fullUrl);
-  const newEtag = await putKdbx(fullUrl, auth, buffer, etag);
-  const currentEtag = newEtag.etag || etag;
+  let newEtag;
+  let finalBuffer = buffer;
+  try {
+    newEtag = await putKdbx(fullUrl, auth, buffer, etag);
+  } catch (error) {
+    if (error?.status !== 412) throw error;
+    if (!previous || !sameEntityTag(previous.etag, etag)) {
+      await safeSaveVaultBackup(fullUrl, buffer, etag, 'merge-conflict-local');
+      const mergeError = new Error('WebDAV changed and no verified common merge base is available');
+      mergeError.status = 409;
+      mergeError.code = 'MERGE_CONFLICT';
+      throw mergeError;
+    }
+    const remote = await fetchKdbx(fullUrl, auth);
+    if (!remote.buffer || !remote.etag) {
+      const mergeError = new Error('WebDAV changed but the newest Vault or its ETag is unavailable');
+      mergeError.status = 409;
+      mergeError.code = 'MERGE_CONFLICT';
+      throw mergeError;
+    }
+    await safeSaveVaultBackup(fullUrl, buffer, etag, 'merge-conflict-local');
+    await safeSaveVaultBackup(fullUrl, remote.buffer, remote.etag, 'before-merge');
+    try {
+      await store.mergeRemoteVaultSafely(previous.buffer.slice(0), remote.buffer.slice(0), remote.etag);
+    } catch (mergeError) {
+      mergeError.status = 409;
+      mergeError.code = 'MERGE_CONFLICT';
+      throw mergeError;
+    }
+    const merged = await runArgon2Operation(() => store.serializeVault());
+    finalBuffer = merged.buffer;
+    newEtag = await putKdbx(fullUrl, auth, finalBuffer, remote.etag);
+  }
+  const currentEtag = newEtag.etag || store.getEtag() || etag;
   store.setEtag(currentEtag);
   if (previous && sameEntityTag(previous.etag, etag)) {
     await safeSaveVaultBackup(fullUrl, previous.buffer, previous.etag, 'before-write');
   }
-  await safeSaveCachedVault(fullUrl, buffer, currentEtag);
+  await safeSaveCachedVault(fullUrl, finalBuffer, currentEtag);
+  store.markRemoteWriteCommitted();
 }
 
 function queueBackupRestore(backupId) {

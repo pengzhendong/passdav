@@ -3,7 +3,10 @@
   --panel: #f8fafc;
   --text: #172033;
   --muted: #64748b;
-  --accent: #059669;
+  --accent: #1f883d;
+  --accent-dark: #1a7f37;
+  --accent-soft: #dafbe1;
+  --accent-border: #aceebb;
   --border: #e2e8f0;
 }
 * {
@@ -74,12 +77,22 @@ label small {
 button {
   background: var(--accent);
   color: #fff;
-  border: none;
+  border: 1px solid rgba(27, 31, 36, 0.15);
   border-radius: 6px;
   padding: 8px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+}
+#unlock-submit {
+  box-shadow: 0 1px 0 rgba(27, 31, 36, 0.1);
+}
+#unlock-submit:hover:not(:disabled) {
+  background: var(--accent-dark);
+}
+#unlock-submit:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 2px;
 }
 button:disabled {
   opacity: 0.55;
@@ -122,14 +135,16 @@ button.ghost:hover {
   outline: none;
 }
 .icon-button:focus-visible {
-  box-shadow: inset 0 0 0 2px #a7f3d0;
+  box-shadow: inset 0 0 0 2px var(--accent-border);
 }
 .icon-button:active {
   background: #e2e8f0;
 }
 .settings-button,
 .custom-fields-button,
-.redetect-fields-button {
+.redetect-fields-button,
+.password-generator-button,
+.new-entry-button {
   background: transparent;
 }
 .settings-button {
@@ -165,6 +180,40 @@ button.ghost:hover {
 .redetect-fields-button:focus-visible {
   color: #2563eb;
   background: #eff6ff;
+}
+.password-generator-button {
+  color: var(--accent);
+}
+.password-generator-button svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.password-generator-button svg circle {
+  fill: currentColor;
+  stroke: none;
+}
+.password-generator-button:hover,
+.password-generator-button:focus-visible,
+.password-generator-button[aria-pressed="true"] {
+  color: var(--accent-dark);
+  background: var(--accent-soft);
+}
+.new-entry-button {
+  color: var(--accent);
+}
+.new-entry-button svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.new-entry-button:hover,
+.new-entry-button:focus-visible {
+  color: var(--accent-dark);
+  background: var(--accent-soft);
 }
 .lock-button {
   background: transparent;
@@ -224,6 +273,299 @@ button.ghost:hover {
   font-size: 10px;
   line-height: 1.3;
 }
+.password-generator-view {
+  padding: 10px;
+}
+.generator-output-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.generator-output-actions {
+  display: flex;
+  align-self: center;
+  gap: 5px;
+}
+#generated-password {
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  padding: 7px 8px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+#generated-password:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(31, 136, 61, 0.14);
+}
+.generator-icon-button {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  padding: 7px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+.generator-icon-button:hover,
+.generator-icon-button:focus-visible {
+  color: var(--accent-dark);
+  background: #c7f0d1;
+  outline: none;
+}
+.generator-icon-button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.generator-icon-button .generator-refresh-icon {
+  fill: currentColor;
+  stroke: none;
+}
+.generator-strength-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 50px 34px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.generator-strength-meter {
+  height: 5px;
+  overflow: hidden;
+  background: #e5e7eb;
+  border-radius: 999px;
+}
+#generator-strength-bar {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: #dc2626;
+  border-radius: inherit;
+  transition: width 120ms ease, background-color 120ms ease;
+}
+#generator-strength-bar[data-level="fair"] {
+  background: #f59e0b;
+}
+#generator-strength-bar[data-level="good"] {
+  background: #84cc16;
+}
+#generator-strength-bar[data-level="strong"] {
+  background: var(--accent);
+}
+#generator-strength-label {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  text-align: right;
+}
+#toggle-password-history {
+  grid-column: 3;
+}
+.generator-length-row {
+  display: grid;
+  grid-template-columns: auto minmax(80px, 1fr) 28px;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+}
+.generator-length-row label {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+#generator-length {
+  width: 100%;
+  height: 18px;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+#generator-length:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 2px;
+}
+#generator-length-value {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.generator-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 10px;
+  margin: 10px 0 0;
+  padding: 9px 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.generator-options label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.generator-options input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.generator-rules {
+  margin-top: 7px;
+  padding: 7px 9px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.generator-rules summary {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.generator-rules > label {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.generator-rules input[type="text"] {
+  min-width: 0;
+  padding: 5px 6px;
+  color: var(--text);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.generator-rule-checks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 7px;
+}
+.generator-rule-checks label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 10px;
+}
+.generator-rule-checks input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.generator-history {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.generator-history-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+#clear-password-history {
+  padding: 2px 5px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 10px;
+  font-weight: 500;
+}
+#clear-password-history:hover,
+#clear-password-history:focus-visible {
+  color: #b91c1c;
+  background: #fef2f2;
+  outline: none;
+}
+#generator-history-list {
+  max-height: 128px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.generator-history-empty {
+  padding: 7px 0;
+  color: var(--muted);
+  font-size: 10px;
+  text-align: center;
+}
+.generator-history-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 3px;
+  min-height: 30px;
+  border-bottom: 1px solid #f1f5f9;
+}
+.generator-history-item:last-child {
+  border-bottom: 0;
+}
+.generator-history-password {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font: 10px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.generator-history-meta {
+  color: var(--muted);
+  font-size: 9px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.generator-history-action {
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  color: var(--muted);
+  background: transparent;
+}
+.generator-history-action:hover,
+.generator-history-action:focus-visible {
+  color: var(--accent);
+  background: #ecfdf5;
+  outline: none;
+}
+.generator-history-action svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 #unlocked-view {
   padding: 6px;
 }
@@ -235,9 +577,15 @@ button.ghost:hover {
 }
 .timing-notice {
   margin: 0 0 6px;
-  color: #065f46;
-  background: #ecfdf5;
-  border-color: #a7f3d0;
+  padding: 5px 7px;
+  color: var(--accent-dark);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  font-size: 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   opacity: 1;
   transition: opacity 180ms ease;
 }
@@ -343,7 +691,7 @@ button.ghost:hover {
   outline: none;
 }
 .entry-identity:focus-visible {
-  box-shadow: 0 0 0 2px #a7f3d0;
+  box-shadow: 0 0 0 2px var(--accent-border);
 }
 .entry-favicon {
   width: 20px;
@@ -444,11 +792,6 @@ button.ghost:hover {
   padding: 4px;
   font-variant-numeric: tabular-nums;
 }
-.entry-actions .totp-button.is-feedback {
-  width: auto;
-  min-width: 64px;
-  padding-inline: 6px;
-}
 .entry-actions .totp-button svg {
   width: 15px;
   height: 15px;
@@ -484,4 +827,42 @@ button.ghost:hover {
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.entry-actions button.is-flashing,
+.entry-user.is-flashing {
+  color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+}
+.entry-actions button.is-flashing-error,
+.entry-user.is-flashing-error {
+  color: #b91c1c !important;
+  background: #fef2f2 !important;
+}
+.popup-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 8px;
+  z-index: 20;
+  max-width: calc(100% - 20px);
+  margin: 0;
+  padding: 6px 9px;
+  color: var(--accent-dark);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.popup-toast[data-tone="error"] {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
 }

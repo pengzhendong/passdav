@@ -1,11 +1,16 @@
 import { MSG } from '../lib/messages.js';
 
 const $ = (selector) => document.querySelector(selector);
-const entryId = new URLSearchParams(location.search).get('entryId') || '';
+const searchParams = new URLSearchParams(location.search);
+const entryId = searchParams.get('entryId') || '';
+const createMode = searchParams.get('mode') === 'new';
+const initialUrl = searchParams.get('url') || '';
 let entry = null;
 let initialTotpValue = '';
 let activeTab = 'edit';
-const tabScrollPositions = { edit: 0, details: 0 };
+let formDirty = false;
+let allowWindowClose = false;
+const tabScrollPositions = { edit: 0, history: 0, details: 0 };
 
 init();
 
@@ -15,8 +20,15 @@ async function init() {
     tab.addEventListener('keydown', onTabKeydown);
   }
   $('#entry-form').addEventListener('submit', saveEntry);
-  $('#cancel').addEventListener('click', closeWindow);
+  $('#entry-form').addEventListener('input', markFormDirty);
+  $('#entry-form').addEventListener('change', markFormDirty);
+  $('#cancel').addEventListener('click', requestClose);
+  $('#delete-entry').addEventListener('click', deleteEntry);
   $('#attribute-add').addEventListener('click', addAttribute);
+  $('#url-add').addEventListener('click', addAdditionalUrl);
+  $('#attachment-add').addEventListener('click', () => $('#attachment-file').click());
+  $('#attachment-file').addEventListener('change', addAttachments);
+  $('#password-reveal').addEventListener('click', togglePasswordVisibility);
   $('#totp-reveal').addEventListener('click', toggleTotpVisibility);
   $('#totp-remove').addEventListener('change', () => {
     const removing = $('#totp-remove').checked;
@@ -25,6 +37,37 @@ async function init() {
     $('#entry-totp').value = removing ? '' : initialTotpValue;
     if (removing) setTotpVisibility(false);
   });
+  window.addEventListener('beforeunload', warnBeforeUnsavedClose);
+
+  if (createMode) {
+    const result = await send(MSG.GET_ENTRY_CREATE_DATA);
+    if (!result?.ok) {
+      showStatus(result?.error || 'Unable to prepare a new entry.', 'error');
+      disableEditor();
+      return;
+    }
+    entry = {
+      id: '',
+      title: suggestedTitle(initialUrl),
+      username: '',
+      url: initialUrl,
+      additionalUrls: [],
+      notes: '',
+      groupId: result.data?.groups?.[0]?.id || '',
+      hasPassword: false,
+      hasTotp: false,
+      totpValue: '',
+    };
+    $('#tab-edit').textContent = 'New entry';
+    $('#tab-history').hidden = true;
+    $('#tab-details').hidden = true;
+    $('#delete-entry').hidden = true;
+    $('#attachment-editor').hidden = true;
+    renderEntry(entry, result.data?.groups || [], [], null, []);
+    formDirty = true;
+    $('#entry-title').focus();
+    return;
+  }
 
   if (!entryId) {
     showStatus('No entry was selected.', 'error');
@@ -49,11 +92,21 @@ async function init() {
     result.data?.groups || [],
     result.data?.attributes || [],
     result.data?.metadata || null,
+    result.data?.history || [],
   );
 }
 
+function suggestedTitle(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
 function activateEditorTab(name, { focus = false } = {}) {
-  if (!['edit', 'details'].includes(name)) return;
+  if (!['edit', 'history', 'details'].includes(name)) return;
+  if (createMode && name !== 'edit') return;
   tabScrollPositions[activeTab] = window.scrollY;
   activeTab = name;
   for (const tab of document.querySelectorAll('[role="tab"]')) {
@@ -63,12 +116,13 @@ function activateEditorTab(name, { focus = false } = {}) {
     if (selected && focus) tab.focus();
   }
   $('#panel-edit').hidden = name !== 'edit';
+  $('#panel-history').hidden = name !== 'history';
   $('#panel-details').hidden = name !== 'details';
   requestAnimationFrame(() => window.scrollTo(0, tabScrollPositions[name]));
 }
 
 function onTabKeydown(event) {
-  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const tabs = [...document.querySelectorAll('[role="tab"]')].filter((tab) => !tab.hidden);
   const current = tabs.indexOf(event.currentTarget);
   let next = null;
   if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
@@ -80,16 +134,23 @@ function onTabKeydown(event) {
   activateEditorTab(tabs[next].dataset.tab, { focus: true });
 }
 
-function renderEntry(value, groups, attributes, metadata) {
+function renderEntry(value, groups, attributes, metadata, history) {
   const title = value.title || '(untitled)';
-  document.title = `PassDav — ${title}`;
+  document.title = createMode ? 'PassDav — New entry' : `PassDav — ${title}`;
   $('#entry-title').value = value.title || '';
   $('#entry-username').value = value.username || '';
   $('#entry-password').value = '';
-  $('#entry-password').placeholder = value.hasPassword
-    ? 'Leave blank to keep the current password'
-    : 'Enter a password, or leave blank';
+  $('#entry-password').placeholder = createMode
+    ? 'Enter or paste a password'
+    : value.hasPassword
+      ? 'Leave blank to keep the current password'
+      : 'Enter a password, or leave blank';
+  $('#entry-password-label').textContent = createMode ? 'Password' : 'New password';
+  $('#entry-password-help').textContent = createMode
+    ? 'The password is sent only to the trusted extension service worker for KDBX encryption.'
+    : 'The current password is never loaded into this window.';
   $('#entry-url').value = value.url || '';
+  renderAdditionalUrls(value.additionalUrls || []);
   $('#entry-notes').value = value.notes || '';
 
   const groupSelect = $('#entry-group');
@@ -106,7 +167,250 @@ function renderEntry(value, groups, attributes, metadata) {
   configureTotp(value.hasTotp === true, value.totpValue || '');
   renderAttributes(attributes);
   renderMetadata(metadata);
+  renderHistory(history || []);
+  renderAttachments(metadata?.attachments || []);
   $('#entry-title').focus();
+}
+
+function renderAttachments(attachments) {
+  const list = $('#attachment-list');
+  list.replaceChildren();
+  for (const attachment of attachments) {
+    const row = document.createElement('div');
+    row.className = 'attachment-row';
+    const main = document.createElement('div');
+    const name = document.createElement('span');
+    name.className = 'attachment-name';
+    name.textContent = attachment.name || '(unnamed)';
+    const size = document.createElement('span');
+    size.className = 'attachment-size';
+    size.textContent = Number.isFinite(attachment.size) ? formatBytes(attachment.size) : 'Unknown size';
+    main.append(name, size);
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'attachment-action';
+    download.textContent = 'Download';
+    download.addEventListener('click', () => downloadAttachment(attachment.name, download));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'attachment-action remove';
+    remove.textContent = 'Remove';
+    remove.addEventListener('click', () => removeAttachment(attachment.name, remove));
+    row.append(main, download, remove);
+    list.appendChild(row);
+  }
+  $('#attachment-count').textContent = String(attachments.length);
+}
+
+async function addAttachments() {
+  const input = $('#attachment-file');
+  const files = [...input.files];
+  input.value = '';
+  if (!files.length) return;
+  if (files.length > 10) {
+    showPanelStatus($('#attachment-status'), 'Select no more than 10 files at once.', 'error');
+    return;
+  }
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  if (files.some((file) => file.size > 5 * 1024 * 1024) || total > 10 * 1024 * 1024) {
+    showPanelStatus($('#attachment-status'), 'Maximum 5 MB per file and 10 MB per upload.', 'error');
+    return;
+  }
+  const restoreControls = lockEditorControls();
+  showPanelStatus($('#attachment-status'), 'Encrypting and syncing attachments…');
+  try {
+    const attachments = await Promise.all(files.map(async (file) => ({
+      name: file.name,
+      base64: arrayBufferToBase64(await file.arrayBuffer()),
+    })));
+    const result = await send(MSG.ADD_ENTRY_ATTACHMENTS, { entryId: entry.id, attachments });
+    if (!result?.ok) throw new Error(result?.error || 'Unable to add attachments.');
+    await refreshAttachmentList();
+    showPanelStatus($('#attachment-status'), 'Attachments added and synced.');
+  } catch (error) {
+    showPanelStatus($('#attachment-status'), error?.message || String(error), 'error');
+  } finally {
+    restoreControls();
+  }
+}
+
+async function downloadAttachment(name, button) {
+  button.disabled = true;
+  try {
+    const result = await send(MSG.GET_ENTRY_ATTACHMENT, { entryId: entry.id, name });
+    if (!result?.ok) throw new Error(result?.error || 'Unable to read attachment.');
+    const bytes = base64ToUint8Array(result.data.base64);
+    const url = URL.createObjectURL(new Blob([bytes]));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = result.data.name || name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showPanelStatus($('#attachment-status'), 'Attachment downloaded.');
+  } catch (error) {
+    showPanelStatus($('#attachment-status'), error?.message || String(error), 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function removeAttachment(name, button) {
+  if (!confirm(`Remove the attachment “${name}”? The current entry will remain available in history.`)) return;
+  const restoreControls = lockEditorControls();
+  showPanelStatus($('#attachment-status'), 'Removing and syncing…');
+  try {
+    const result = await send(MSG.REMOVE_ENTRY_ATTACHMENT, { entryId: entry.id, name });
+    if (!result?.ok) throw new Error(result?.error || 'Unable to remove attachment.');
+    await refreshAttachmentList();
+    showPanelStatus($('#attachment-status'), 'Attachment removed and synced.');
+  } catch (error) {
+    showPanelStatus($('#attachment-status'), error?.message || String(error), 'error');
+  } finally {
+    restoreControls();
+  }
+}
+
+async function refreshAttachmentList() {
+  const result = await send(MSG.GET_ENTRY_EDITOR_DATA, { entryId: entry.id });
+  if (!result?.ok) throw new Error(result?.error || 'Unable to refresh attachments.');
+  renderAttachments(result.data?.metadata?.attachments || []);
+  renderHistory(result.data?.history || []);
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8Array(value) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function renderAdditionalUrls(urls) {
+  const list = $('#url-list');
+  list.replaceChildren();
+  for (const url of urls) list.appendChild(createUrlRow(url));
+  $('#url-editor').open = false;
+  updateUrlCount();
+}
+
+function addAdditionalUrl() {
+  $('#url-editor').open = true;
+  const row = createUrlRow();
+  $('#url-list').appendChild(row);
+  updateUrlCount();
+  formDirty = true;
+  row.querySelector('input').focus();
+}
+
+function createUrlRow(value = '') {
+  const row = document.createElement('div');
+  row.className = 'url-row';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.maxLength = 8192;
+  input.placeholder = 'https://account.example.com/login';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.value = value;
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'attribute-icon attribute-delete';
+  remove.title = 'Delete URL';
+  remove.setAttribute('aria-label', remove.title);
+  remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg>';
+  remove.addEventListener('click', () => {
+    row.remove();
+    updateUrlCount();
+    formDirty = true;
+  });
+  row.append(input, remove);
+  return row;
+}
+
+function updateUrlCount() {
+  $('#url-count').textContent = String(document.querySelectorAll('.url-row').length);
+}
+
+function collectAdditionalUrls() {
+  const primary = $('#entry-url').value.trim().toLowerCase();
+  const seen = new Set(primary ? [primary] : []);
+  const urls = [];
+  for (const input of document.querySelectorAll('.url-row input')) {
+    const value = input.value.trim();
+    if (!value || seen.has(value.toLowerCase())) continue;
+    seen.add(value.toLowerCase());
+    urls.push(value);
+  }
+  return urls;
+}
+
+function renderHistory(history) {
+  const list = $('#history-list');
+  list.replaceChildren();
+  if (!history.length) {
+    const empty = document.createElement('p');
+    empty.className = 'history-empty';
+    empty.textContent = 'No previous revisions.';
+    list.appendChild(empty);
+    return;
+  }
+  for (const revision of history) {
+    const row = document.createElement('div');
+    row.className = 'history-row';
+    const summary = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'history-title';
+    title.textContent = revision.title || '(untitled)';
+    const meta = document.createElement('div');
+    meta.className = 'history-meta';
+    meta.textContent = [formatDate(revision.modifiedAt), revision.username, revision.url]
+      .filter(Boolean).join(' · ');
+    summary.append(title, meta);
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'history-restore';
+    restore.textContent = 'Restore';
+    restore.addEventListener('click', () => restoreHistoryRevision(revision, restore));
+    row.append(summary, restore);
+    list.appendChild(row);
+  }
+}
+
+async function restoreHistoryRevision(revision, button) {
+  const warning = formDirty
+    ? `Discard unsaved edits and restore the revision from ${formatDate(revision.modifiedAt)}?`
+    : `Restore the revision from ${formatDate(revision.modifiedAt)}?`;
+  if (!confirm(warning)) return;
+  const restoreControls = lockEditorControls(document.querySelectorAll('.history-restore'));
+  showPanelStatus($('#history-status'), 'Restoring and syncing…');
+  const result = await send(MSG.RESTORE_ENTRY_HISTORY, {
+    entryId: entry.id,
+    revisionIndex: revision.index,
+    modifiedAt: revision.modifiedAt || '',
+  });
+  if (!result?.ok) {
+    showPanelStatus($('#history-status'), result?.error || 'Unable to restore the revision.', 'error');
+    restoreControls();
+    return;
+  }
+  showPanelStatus($('#history-status'), 'Revision restored and synced.');
+  formDirty = false;
+  allowWindowClose = true;
+  setTimeout(() => location.reload(), 650);
+}
+
+function showPanelStatus(element, message, kind = 'success') {
+  element.textContent = message;
+  element.dataset.kind = kind;
+  element.hidden = false;
 }
 
 function renderMetadata(metadata) {
@@ -237,6 +541,18 @@ function configureTotp(hasTotp, totpValue) {
   setTotpVisibility(false);
 }
 
+function togglePasswordVisibility() {
+  setPasswordVisibility($('#entry-password').type === 'password');
+}
+
+function setPasswordVisibility(visible) {
+  const input = $('#entry-password');
+  const reveal = $('#password-reveal');
+  input.type = visible ? 'text' : 'password';
+  reveal.title = visible ? 'Hide new password' : 'Show new password';
+  reveal.setAttribute('aria-label', reveal.title);
+}
+
 function toggleTotpVisibility() {
   setTotpVisibility($('#entry-totp').type === 'password');
 }
@@ -262,6 +578,7 @@ function addAttribute() {
   const row = createAttributeRow();
   $('#attribute-list').appendChild(row);
   updateAttributeCount();
+  formDirty = true;
   row.querySelector('.attribute-name').focus();
 }
 
@@ -325,6 +642,7 @@ function createAttributeRow(attribute = { name: '', value: '', protected: false 
   remove.addEventListener('click', () => {
     row.remove();
     updateAttributeCount();
+    formDirty = true;
   });
 
   row.append(name, value, reveal, protection, remove);
@@ -356,9 +674,7 @@ function collectAttributes() {
 async function saveEntry(event) {
   event.preventDefault();
   if (!entry) return;
-  const controls = [$('#save'), $('#cancel')];
-  controls.forEach((control) => { control.disabled = true; });
-  $('#entry-group').disabled = true;
+  const restoreControls = lockEditorControls();
   showStatus('Encrypting and syncing…');
   try {
     const password = $('#entry-password').value;
@@ -366,29 +682,59 @@ async function saveEntry(event) {
     const totpAction = $('#totp-remove').checked
       ? 'remove'
       : totpValue && totpValue !== initialTotpValue ? 'set' : 'keep';
-    const result = await send(MSG.UPDATE_ENTRY_DETAILS, {
-      entryId: entry.id,
+    const fields = {
       title: $('#entry-title').value,
       username: $('#entry-username').value,
       password,
-      passwordChanged: password.length > 0,
       url: $('#entry-url').value.trim(),
+      additionalUrls: collectAdditionalUrls(),
       notes: $('#entry-notes').value,
       groupId: $('#entry-group').value,
       attributes: collectAttributes(),
-      totpAction,
       totpValue,
-    });
-    if (!result?.ok) throw new Error(result?.error || 'Unable to update the entry.');
+    };
+    const result = createMode
+      ? await send(MSG.CREATE_ENTRY_DETAILS, fields)
+      : await send(MSG.UPDATE_ENTRY_DETAILS, {
+        ...fields,
+        entryId: entry.id,
+        passwordChanged: password.length > 0,
+        totpAction,
+      });
+    if (!result?.ok) {
+      throw new Error(result?.error || (createMode ? 'Unable to create the entry.' : 'Unable to update the entry.'));
+    }
     $('#entry-password').value = '';
     $('#entry-totp').value = '';
     setTotpVisibility(false);
-    showStatus(result.data?.updated === false ? 'No changes to save.' : 'Entry updated and synced.');
+    showStatus(createMode
+      ? 'Entry created and synced.'
+      : result.data?.updated === false ? 'No changes to save.' : 'Entry updated and synced.');
+    formDirty = false;
+    allowWindowClose = true;
     setTimeout(closeWindow, 650);
   } catch (error) {
     showStatus(error?.message || String(error), 'error');
-    controls.forEach((control) => { control.disabled = false; });
-    $('#entry-group').disabled = false;
+    restoreControls();
+  }
+}
+
+async function deleteEntry() {
+  if (createMode || !entry?.id) return;
+  const label = entry.title || entry.username || 'this entry';
+  if (!confirm(`Move “${label}” to the KeePass recycle bin?`)) return;
+  const restoreControls = lockEditorControls();
+  showStatus('Moving to recycle bin and syncing…');
+  try {
+    const result = await send(MSG.DELETE_ENTRY, { entryId: entry.id });
+    if (!result?.ok) throw new Error(result?.error || 'Unable to delete the entry.');
+    showStatus('Entry moved to the recycle bin and synced.');
+    formDirty = false;
+    allowWindowClose = true;
+    setTimeout(closeWindow, 650);
+  } catch (error) {
+    showStatus(error?.message || String(error), 'error');
+    restoreControls();
   }
 }
 
@@ -401,6 +747,32 @@ function showStatus(message, kind = 'success') {
 
 function disableEditor() {
   for (const control of $('#entry-form').elements) control.disabled = true;
+}
+
+function lockEditorControls(extraControls = []) {
+  const controls = [...new Set([...$('#entry-form').elements, ...extraControls])];
+  const states = controls.map((control) => [control, control.disabled]);
+  controls.forEach((control) => { control.disabled = true; });
+  return () => {
+    for (const [control, disabled] of states) control.disabled = disabled;
+  };
+}
+
+function markFormDirty(event) {
+  if (event?.target === $('#attachment-file')) return;
+  formDirty = true;
+}
+
+function warnBeforeUnsavedClose(event) {
+  if (!formDirty || allowWindowClose) return;
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+function requestClose() {
+  if (formDirty && !confirm('Discard unsaved changes?')) return;
+  allowWindowClose = true;
+  closeWindow();
 }
 
 function closeWindow() {

@@ -21,6 +21,17 @@
             <path d="M384 1184v64c0 17-15 32-32 32h-64c-17 0-32-15-32-32v-64c0-17 15-32 32-32h64c17 0 32 15 32 32zm0-256v64c0 17-15 32-32 32h-64c-17 0-32-15-32-32v-64c0-17 15-32 32-32h64c17 0 32 15 32 32zm0-256v64c0 17-15 32-32 32h-64c-17 0-32-15-32-32v-64c0-17 15-32 32-32h64c17 0 32 15 32 32zm1152 512v64c0 17-15 32-32 32H544c-17 0-32-15-32-32v-64c0-17 15-32 32-32h960c17 0 32 15 32 32zm0-256v64c0 17-15 32-32 32H544c-17 0-32-15-32-32v-64c0-17 15-32 32-32h960c17 0 32 15 32 32zm0-256v64c0 17-15 32-32 32H544c-17 0-32-15-32-32v-64c0-17 15-32 32-32h960c17 0 32 15 32 32zm128 704V544c0-17-15-32-32-32H160c-17 0-32 15-32 32v832c0 17 15 32 32 32h1472c17 0 32-15 32-32zm128-1088v1088c0 88-72 160-160 160H160c-88 0-160-72-160-160V288c0-88 72-160 160-160h1472c88 0 160 72 160 160z"/>
           </svg>
         </button>
+        <button id="open-password-generator" class="icon-button password-generator-button" type="button" aria-label="Open password generator" title="Password generator" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3.5" y="3.5" width="17" height="17" rx="4"/>
+            <circle cx="8.5" cy="8.5" r="1.2"/><circle cx="15.5" cy="8.5" r="1.2"/>
+            <circle cx="12" cy="12" r="1.2"/>
+            <circle cx="8.5" cy="15.5" r="1.2"/><circle cx="15.5" cy="15.5" r="1.2"/>
+          </svg>
+        </button>
+        <button id="open-new-entry" class="icon-button new-entry-button" type="button" aria-label="Create a new entry" title="New entry" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
       </div>
       <button id="lock-btn" class="icon-button lock-button" type="button" aria-label="Lock vault" title="Lock vault" hidden>
         <svg viewBox="0 -256 1792 1792" aria-hidden="true">
@@ -31,12 +42,58 @@
       </button>
     </header>
 
+    <section id="password-generator-view" class="password-generator-view" hidden>
+      <div class="generator-output-row">
+        <input id="generated-password" type="text" readonly spellcheck="false" autocomplete="off" aria-label="Generated password" />
+        <div class="generator-output-actions">
+          <button id="regenerate-password" class="generator-icon-button" type="button" aria-label="Generate another password" title="Regenerate">
+            <svg class="generator-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 16.22 7.78L13 11h7V4l-2.35 2.35Z"/></svg>
+          </button>
+          <button id="copy-generated-password" class="generator-icon-button" type="button" aria-label="Copy generated password" title="Copy password">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="generator-strength-row">
+        <div id="generator-strength-meter" class="generator-strength-meter" role="meter" aria-label="Password strength" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span id="generator-strength-bar"></span>
+        </div>
+        <span id="generator-strength-label" role="status" aria-live="polite">Weak</span>
+        <button id="toggle-password-history" class="generator-icon-button" type="button" aria-label="Show recently copied passwords" title="Recent copies" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.2-5.7L3.5 8.5"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>
+        </button>
+      </div>
+      <section id="generator-history" class="generator-history" hidden>
+        <div class="generator-history-heading">
+          <span>Recent copies</span>
+          <button id="clear-password-history" type="button">Clear</button>
+        </div>
+        <ul id="generator-history-list"></ul>
+      </section>
+      <div class="generator-length-row">
+        <label for="generator-length">Length</label>
+        <input id="generator-length" type="range" min="8" max="128" step="1" value="16" />
+        <output id="generator-length-value" for="generator-length">16</output>
+      </div>
+      <fieldset class="generator-options">
+        <label><input id="generator-lowercase" type="checkbox" checked /> a-z</label>
+        <label><input id="generator-uppercase" type="checkbox" checked /> A-Z</label>
+        <label><input id="generator-digits" type="checkbox" checked /> 0-9</label>
+        <label><input id="generator-symbols" type="checkbox" checked /> /*+&amp;…</label>
+      </fieldset>
+      <details class="generator-rules">
+        <summary>Advanced rules</summary>
+        <label><span>Symbols</span><input id="generator-symbol-characters" type="text" maxlength="64" value="!@#$%^&amp;*_-+=/" autocomplete="off" spellcheck="false" /></label>
+        <label><span>Exclude</span><input id="generator-exclude-characters" type="text" maxlength="64" placeholder="Characters to avoid" autocomplete="off" spellcheck="false" /></label>
+        <div class="generator-rule-checks">
+          <label><input id="generator-exclude-ambiguous" type="checkbox" /> Avoid Il1O0o</label>
+          <label><input id="generator-unique" type="checkbox" /> No repeated characters</label>
+        </div>
+      </details>
+    </section>
+
     <!-- locked view -->
     <section id="locked-view">
-      <div id="locked-notice" class="notice" role="status" aria-live="polite" hidden>
-        <span id="status-line"></span>
-        <button id="setup-action" class="notice-action" type="button" hidden>Settings</button>
-      </div>
       <form id="unlock-form">
         <label>
           <span id="unlock-label">KDBX master password</span>
@@ -45,6 +102,10 @@
         <button id="unlock-submit" type="submit">Unlock</button>
         <p id="err" class="notice notice-error" role="alert" hidden></p>
       </form>
+      <div id="locked-notice" class="notice" role="status" aria-live="polite" hidden>
+        <span id="status-line"></span>
+        <button id="setup-action" class="notice-action" type="button" hidden>Settings</button>
+      </div>
     </section>
 
     <!-- unlocked view -->
@@ -55,6 +116,8 @@
       <p id="entry-list-context" class="entry-list-context" hidden>No matches for this site · showing all entries</p>
       <ul id="entry-list"></ul>
     </section>
+
+    <p id="popup-toast" class="popup-toast" role="status" aria-live="polite" hidden></p>
 
     <script type="module" src="popup.js"></script>
   </body>

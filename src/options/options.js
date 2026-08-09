@@ -5,6 +5,7 @@ import { assertSafeWebdavUrl } from '../lib/webdav.js';
 const $ = (s) => document.querySelector(s);
 let savedWebdavUser = '';
 let messageTimer = null;
+let settingsDirty = false;
 
 init();
 
@@ -23,10 +24,90 @@ async function init() {
   savedWebdavUser = cfg.webdavUser || '';
   $('#wd-user').value = savedWebdavUser;
 
+  for (const control of document.querySelectorAll(
+    '#url, #kdbxPath, #keyfilePath, #wd-user, #wd-pass, #credentialStorage, #idleTimeoutSec, #autoFillSingleTotp, #autoSubmit',
+  )) {
+    control.addEventListener('input', markSettingsDirty);
+    control.addEventListener('change', markSettingsDirty);
+  }
+  window.addEventListener('beforeunload', warnBeforeUnsavedSettingsClose);
+
   $('#save-config').addEventListener('click', saveConfig);
   $('#create-vault').addEventListener('click', createVault);
+  $('#change-master-password').addEventListener('click', changeMasterPassword);
   $('#backup-list').addEventListener('click', onBackupAction);
+  $('#recycle-list').addEventListener('click', onRecycleAction);
+  $('#run-health-report').addEventListener('click', runHealthReport);
   await refreshBackups();
+}
+
+async function runHealthReport() {
+  const button = $('#run-health-report');
+  button.disabled = true;
+  show('Scanning the unlocked Vault locally…', 'progress', 0);
+  try {
+    const result = await send(MSG.GET_PASSWORD_HEALTH);
+    if (!result?.ok) throw new Error(result?.error || 'Health report failed');
+    renderHealthReport(result.data);
+    show('Offline health report updated.');
+  } catch (error) {
+    show(error?.message || String(error), 'error', 7000);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderHealthReport(report) {
+  const summary = $('#health-summary');
+  summary.replaceChildren();
+  const metrics = [
+    ['Scanned', report.scanned],
+    ['Weak', report.weak],
+    ['Reused', report.reused],
+    ['Missing', report.missing],
+    ['Expired', report.expired],
+  ];
+  for (const [label, value] of metrics) {
+    const metric = document.createElement('div');
+    metric.className = 'health-metric';
+    const number = document.createElement('strong');
+    number.textContent = String(value || 0);
+    const text = document.createElement('span');
+    text.textContent = label;
+    metric.append(number, text);
+    summary.appendChild(metric);
+  }
+  summary.hidden = false;
+
+  const issues = $('#health-issues');
+  issues.replaceChildren();
+  if (!report.issues?.length) {
+    const empty = document.createElement('p');
+    empty.className = 'health-empty';
+    empty.textContent = 'No offline health issues found.';
+    issues.appendChild(empty);
+    return;
+  }
+  for (const item of report.issues) {
+    const row = document.createElement('div');
+    row.className = 'health-row';
+    const main = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = item.title || '(untitled)';
+    const meta = document.createElement('small');
+    meta.textContent = [item.username, item.group, ...(item.reasons || [])].filter(Boolean).join(' · ');
+    main.append(title, meta);
+    const badges = document.createElement('div');
+    badges.className = 'health-badges';
+    for (const kind of item.kinds || []) {
+      const badge = document.createElement('span');
+      badge.className = 'health-badge';
+      badge.textContent = kind;
+      badges.appendChild(badge);
+    }
+    row.append(main, badges);
+    issues.appendChild(row);
+  }
 }
 
 function setupTabs() {
@@ -63,12 +144,84 @@ function selectTab(name, focus = false) {
     if (active && focus) tab.focus();
   }
   history.replaceState(null, '', `#${name}`);
+  if (name === 'recycle') void refreshRecycleBin();
+}
+
+async function refreshRecycleBin() {
+  const container = $('#recycle-list');
+  container.replaceChildren();
+  const loading = document.createElement('p');
+  loading.className = 'hint';
+  loading.textContent = 'Loading…';
+  container.appendChild(loading);
+
+  const result = await send(MSG.GET_RECYCLE_BIN);
+  container.replaceChildren();
+  if (!result?.ok) {
+    const unavailable = document.createElement('p');
+    unavailable.className = 'recycle-empty recycle-unavailable';
+    unavailable.textContent = result?.error || 'Unlock PassDav to view the recycle bin.';
+    container.appendChild(unavailable);
+    return;
+  }
+
+  const entries = result.data?.entries || [];
+  if (!entries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'recycle-empty';
+    empty.textContent = 'Recycle bin is empty.';
+    container.appendChild(empty);
+    return;
+  }
+
+  for (const entry of entries) {
+    const row = document.createElement('div');
+    row.className = 'recycle-row';
+    const main = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = entry.title || '(untitled)';
+    const meta = document.createElement('small');
+    meta.textContent = [entry.username, formatDateTime(entry.deletedAt)].filter(Boolean).join(' · ');
+    main.append(title, meta);
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'recycle-restore';
+    restore.dataset.entryId = entry.id;
+    restore.textContent = 'Restore';
+    row.append(main, restore);
+    container.appendChild(row);
+  }
+}
+
+async function onRecycleAction(event) {
+  const button = event.target.closest('button[data-entry-id]');
+  if (!button) return;
+  button.disabled = true;
+  const result = await send(MSG.RESTORE_RECYCLED_ENTRY, { entryId: button.dataset.entryId });
+  if (!result?.ok) {
+    show(result?.error || 'Unable to restore the entry.', 'error', 7000);
+    button.disabled = false;
+    return;
+  }
+  show('Entry restored and synced.');
+  await refreshRecycleBin();
+}
+
+function formatDateTime(value) {
+  const date = new Date(value || '');
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
 }
 
 async function saveConfig() {
-  if (await persistSettings()) {
-    show('Settings saved.');
-    await refreshBackups();
+  const button = $('#save-config');
+  button.disabled = true;
+  try {
+    if (await persistSettings()) {
+      show('Settings saved.');
+      await refreshBackups();
+    }
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -117,7 +270,18 @@ async function persistSettings() {
     $('#wd-pass').value = '';
     savedWebdavUser = user;
   }
+  settingsDirty = false;
   return true;
+}
+
+function markSettingsDirty() {
+  settingsDirty = true;
+}
+
+function warnBeforeUnsavedSettingsClose(event) {
+  if (!settingsDirty) return;
+  event.preventDefault();
+  event.returnValue = '';
 }
 
 async function requestWebdavPermission(value) {
@@ -176,6 +340,50 @@ async function createVault() {
   }
 }
 
+async function changeMasterPassword() {
+  const currentPassword = $('#current-kdbx-pass').value;
+  const newPassword = $('#changed-kdbx-pass').value;
+  const confirmation = $('#confirm-changed-kdbx-pass').value;
+  if (!currentPassword) {
+    show('Enter the current master password.', 'error');
+    return;
+  }
+  if (Array.from(newPassword).length < 12) {
+    show('Use a new master password or passphrase with at least 12 characters.', 'error');
+    return;
+  }
+  if (newPassword !== confirmation) {
+    show('The two new master passwords do not match.', 'error');
+    return;
+  }
+  if (currentPassword === newPassword) {
+    show('Choose a different master password.', 'error');
+    return;
+  }
+
+  const button = $('#change-master-password');
+  button.disabled = true;
+  show('Verifying, backing up, and re-encrypting the database…', 'progress', 0);
+  try {
+    const res = await send(MSG.CHANGE_MASTER_PASSWORD, {
+      currentPassword,
+      newPassword,
+      passwordConfirmation: confirmation,
+    });
+    if (!res?.ok) {
+      show(res?.error || 'Master password change failed.', 'error', 9000);
+      return;
+    }
+    show('Master password changed. The old encrypted Vault is in Backups. Unlock PassDav again with the new password.', 'success', 9000);
+    await refreshBackups();
+  } finally {
+    $('#current-kdbx-pass').value = '';
+    $('#changed-kdbx-pass').value = '';
+    $('#confirm-changed-kdbx-pass').value = '';
+    button.disabled = false;
+  }
+}
+
 function databaseNameFromPath(path) {
   const file = String(path || '').split('/').filter(Boolean).at(-1) || 'Passwords';
   return file.replace(/\.kdbx$/i, '') || 'Passwords';
@@ -198,7 +406,7 @@ async function refreshBackups() {
     row.className = 'backup-row';
     row.innerHTML = '<div><strong></strong><small></small></div><div class="backup-actions"></div>';
     row.querySelector('strong').textContent = new Date(backup.savedAt).toLocaleString();
-    row.querySelector('small').textContent = `${formatBytes(backup.size)} · ${backup.reason === 'before-restore' ? 'before restore' : 'before write'}`;
+    row.querySelector('small').textContent = `${formatBytes(backup.size)} · ${backupReason(backup.reason)}`;
     const actions = row.querySelector('.backup-actions');
     for (const [action, label] of [['download', 'Download'], ['restore', 'Restore'], ['delete', 'Delete']]) {
       const button = document.createElement('button');
@@ -254,6 +462,14 @@ function configuredVaultUrl() {
 function formatBytes(bytes) {
   const value = Number(bytes) || 0;
   return value < 1024 * 1024 ? `${(value / 1024).toFixed(1)} KB` : `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function backupReason(reason) {
+  if (reason === 'before-restore') return 'before restore';
+  if (reason === 'before-password-change') return 'before password change';
+  if (reason === 'before-merge') return 'remote version before merge';
+  if (reason === 'merge-conflict-local') return 'local version before merge';
+  return 'before write';
 }
 
 function show(text, kind = 'success', timeout = 2500) {

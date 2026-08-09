@@ -16,25 +16,22 @@
         <nav class="settings-tabs" role="tablist" aria-label="PassDav settings sections">
           <button id="tab-settings" class="settings-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-settings" data-tab="settings">Settings</button>
           <button id="tab-create" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-create" data-tab="create" tabindex="-1">Create database</button>
+          <button id="tab-recycle" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-recycle" data-tab="recycle" tabindex="-1">Recycle bin</button>
           <button id="tab-backups" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-backups" data-tab="backups" tabindex="-1">Backups</button>
+          <button id="tab-health" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-health" data-tab="health" tabindex="-1">Health</button>
         </nav>
 
         <div id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-settings">
           <div class="settings-section">
-            <div class="section-heading">
-              <h2>WebDAV</h2>
-              <span>连接地址和凭据</span>
-            </div>
-            <label><span>Base URL</span><input id="url" type="url" placeholder="https://dav.example.com" /><small>例如：https://dav.example.com</small></label>
+            <label><span>WebDAV URL</span><input id="url" type="url" placeholder="https://dav.example.com" /><small>Example: https://dav.example.com</small></label>
             <div class="field-row">
-              <label><span>Vault path</span><input id="kdbxPath" type="text" placeholder="vault.kdbx" /><small>例如：passwords/vault.kdbx</small></label>
-              <label><span>Keyfile path <em>(optional)</em></span><input id="keyfilePath" type="text" placeholder="vault.keyx" /><small>没有 keyfile 就留空</small></label>
+              <label><span>Vault path</span><input id="kdbxPath" type="text" placeholder="vault.kdbx" /><small>Example: passwords/vault.kdbx</small></label>
+              <label><span>Keyfile path <em>(optional)</em></span><input id="keyfilePath" type="text" placeholder="vault.keyx" /><small>Leave blank when the Vault has no keyfile.</small></label>
             </div>
             <div class="field-row">
               <label><span>WebDAV user</span><input id="wd-user" type="text" autocomplete="off" /></label>
-              <label><span>WebDAV password</span><input id="wd-pass" type="password" autocomplete="off" /><small>修改凭据时填写；留空表示保留已保存的密码</small></label>
+              <label><span>WebDAV password</span><input id="wd-pass" type="password" autocomplete="off" /><small>Enter it when changing credentials; blank keeps the saved password.</small></label>
             </div>
-            <label class="compact-field"><span>Credential storage</span><select id="credentialStorage"><option value="session">This browser session (recommended)</option><option value="local">Persist in this browser profile</option></select><small>Session credentials disappear when Chrome fully exits or the extension reloads. Persistent credentials are extension storage, not the system Keychain.</small></label>
           </div>
 
           <div class="settings-divider"></div>
@@ -42,14 +39,42 @@
           <div class="settings-section">
             <div class="section-heading">
               <h2>Security</h2>
-              <span>解锁和自动填充行为</span>
+              <span>Unlock and autofill behavior</span>
             </div>
-            <label><span>Idle lock timeout <em>(seconds; minimum 60)</em></span><input id="idleTimeoutSec" type="number" min="60" step="60" /></label>
-            <p class="hint">The master password is never saved. Quick unlock keeps only the expensive Argon2 result in trusted session storage until this idle timeout, explicit lock, extension reload, or browser restart; it stores no password fingerprint.</p>
-            <div class="check-grid">
-              <label class="check"><input id="autoFillSingleTotp" type="checkbox" /> <span>Fill TOTP when choosing a login</span></label>
-              <label class="check"><input id="autoSubmit" type="checkbox" /> <span>Submit the form after filling</span></label>
+            <div class="security-field-row">
+              <label><span>Credential storage</span><select id="credentialStorage"><option value="session">This browser session (recommended)</option><option value="local">Persist in this browser profile</option></select></label>
+              <label><span>Idle lock timeout <em>(seconds; minimum 60)</em></span><input id="idleTimeoutSec" type="number" min="60" step="60" /></label>
             </div>
+            <p class="hint">Session credentials disappear when Chrome fully exits or the extension reloads. The master password is never saved; Quick Unlock keeps only the Argon2 result until the idle timeout, explicit lock, extension reload, or browser restart.</p>
+            <div class="switch-grid">
+              <label class="switch-control">
+                <input id="autoFillSingleTotp" type="checkbox" />
+                <span class="switch-track" aria-hidden="true"></span>
+                <span>Fill TOTP with login</span>
+              </label>
+              <label class="switch-control">
+                <input id="autoSubmit" type="checkbox" />
+                <span class="switch-track" aria-hidden="true"></span>
+                <span>Submit after filling</span>
+              </label>
+            </div>
+
+            <details class="security-details">
+              <summary>
+                <span>Change database password</span>
+                <small>Re-encrypt the current WebDAV Vault</small>
+              </summary>
+              <div class="security-details-body">
+                <p class="hint">PassDav verifies the current password, confirms the newly encrypted KDBX can be reopened, saves the old encrypted file under Backups, and uses the WebDAV ETag to prevent overwriting a newer remote version.</p>
+                <label><span>Current master password</span><input id="current-kdbx-pass" type="password" autocomplete="current-password" /></label>
+                <div class="field-row">
+                  <label><span>New master password</span><input id="changed-kdbx-pass" type="password" autocomplete="new-password" /></label>
+                  <label><span>Confirm new master password</span><input id="confirm-changed-kdbx-pass" type="password" autocomplete="new-password" /></label>
+                </div>
+                <p class="create-warning">Use a unique passphrase of at least 12 characters. Any configured keyfile remains required. A successful change locks PassDav and clears Quick Unlock.</p>
+                <button id="change-master-password" class="secondary-button" type="button">Change password &amp; lock</button>
+              </div>
+            </details>
           </div>
 
           <div class="panel-footer">
@@ -60,7 +85,7 @@
         <div id="panel-create" class="tab-panel standalone-panel" role="tabpanel" aria-labelledby="tab-create" hidden>
           <div class="section-heading">
             <h2>Create a new database</h2>
-            <span>仅在远端文件不存在时创建</span>
+            <span>Creates only when the remote file does not exist</span>
           </div>
           <p class="hint create-hint">PassDav uses the connection currently entered under Settings and saves it first. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).</p>
           <label><span>Database name</span><input id="database-name" type="text" maxlength="128" placeholder="My Vault" /><small>Display name inside KeePass; this is not the password or the Vault filename.</small></label>
@@ -72,13 +97,33 @@
           <button id="create-vault" class="secondary-button" type="button">Save settings &amp; create database</button>
         </div>
 
+        <div id="panel-recycle" class="tab-panel standalone-panel" role="tabpanel" aria-labelledby="tab-recycle" hidden>
+          <div class="section-heading">
+            <h2>Recycle bin</h2>
+            <span>View and restore deleted entries</span>
+          </div>
+          <p class="hint create-hint">Deleting an entry moves it here. Unlock PassDav before viewing or restoring deleted entries.</p>
+          <div id="recycle-list" class="recycle-list"><p class="hint">Open this tab after unlocking PassDav.</p></div>
+        </div>
+
         <div id="panel-backups" class="tab-panel standalone-panel" role="tabpanel" aria-labelledby="tab-backups" hidden>
           <div class="section-heading">
             <h2>Encrypted backups</h2>
-            <span>最近 5 个成功写回前的本地快照</span>
+            <span>Five recent local snapshots from before a write</span>
           </div>
           <p class="hint create-hint">Backups are complete encrypted KDBX files stored locally in this browser profile. Download them at any time, or restore one with an ETag-protected WebDAV write.</p>
           <div id="backup-list" class="backup-list"><p class="hint">No backups yet.</p></div>
+        </div>
+
+        <div id="panel-health" class="tab-panel standalone-panel" role="tabpanel" aria-labelledby="tab-health" hidden>
+          <div class="section-heading">
+            <h2>Offline password health</h2>
+            <span>Scans only the unlocked local Vault</span>
+          </div>
+          <p class="hint create-hint">Checks missing, weak, reused, and expired passwords without contacting any external service. Password values never leave the trusted service worker.</p>
+          <button id="run-health-report" class="secondary-button" type="button">Run offline report</button>
+          <div id="health-summary" class="health-summary" hidden></div>
+          <div id="health-issues" class="health-issues"></div>
         </div>
       </section>
 

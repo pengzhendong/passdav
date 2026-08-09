@@ -63,7 +63,7 @@ async function onSubmit(e, form) {
   const password = combo.password?.value || '';
   if (!username && !password) return;
 
-  const url = location.origin + location.pathname;
+  const url = location.origin;
 
   // fetch matching entries to decide New vs Update
   let list = [];
@@ -149,12 +149,12 @@ function showBanner(c) {
     targetLabel.appendChild(targetSelect);
     banner.insertBefore(targetLabel, buttons);
   }
-  const newBtn = mkBtn('New', 'green', () => saveNew(c));
-  const updateBtn = mkBtn('Update', 'orange', () => updateExisting(c));
+  const newBtn = mkBtn('New', c.list.length ? 'secondary' : 'primary', () => saveNew(c, newBtn));
+  const updateBtn = mkBtn('Update', 'primary', () => updateExisting(c, updateBtn));
   if (c.list.length === 0) {
     updateBtn.disabled = true;
   }
-  const ignoreBtn = mkBtn('Ignore', 'red', destroyBanner);
+  const ignoreBtn = mkBtn('Ignore', 'secondary', destroyBanner);
   buttons.append(newBtn, updateBtn, ignoreBtn);
 
   wrap.append(banner);
@@ -162,7 +162,8 @@ function showBanner(c) {
   bannerEl = wrap;
 }
 
-async function saveNew(c) {
+async function saveNew(c, button) {
+  const restoreControls = setBannerBusy(button, 'Saving…');
   try {
     await send(MSG.SAVE_NEW_ENTRY, {
       username: c.username,
@@ -171,15 +172,17 @@ async function saveNew(c) {
       groupId: c.groupId,
     });
     toast('Credentials saved');
+    destroyBanner();
   } catch (e) {
     toast('Save failed: ' + e.message, true);
+    restoreControls();
   }
-  destroyBanner();
 }
 
-async function updateExisting(c) {
+async function updateExisting(c, button) {
   const target = c.list.find((entry) => entry.id === c.selectedId) || c.list[0];
   if (!target) return;
+  const restoreControls = setBannerBusy(button, 'Updating…');
   try {
     await send(MSG.UPDATE_ENTRY, {
       entryId: target.id,
@@ -188,10 +191,26 @@ async function updateExisting(c) {
       url: c.url,
     });
     toast('Credentials updated');
+    destroyBanner();
   } catch (e) {
     toast('Update failed: ' + e.message, true);
+    restoreControls();
   }
-  destroyBanner();
+}
+
+function setBannerBusy(activeButton, label) {
+  const controls = [...(bannerEl?.querySelectorAll('button, select') || [])];
+  const states = controls.map((control) => [control, control.disabled]);
+  controls.forEach((control) => { control.disabled = true; });
+  activeButton.classList.add('is-busy');
+  activeButton.setAttribute('aria-busy', 'true');
+  activeButton.setAttribute('aria-label', label);
+  return () => {
+    for (const [control, disabled] of states) control.disabled = disabled;
+    activeButton.classList.remove('is-busy');
+    activeButton.removeAttribute('aria-busy');
+    activeButton.removeAttribute('aria-label');
+  };
 }
 
 function mkBtn(label, color, onClick) {

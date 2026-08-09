@@ -63,7 +63,7 @@ function renderBanner(currentStep) {
     renderBanner(STEP_USERNAME);
   });
   const cancel = mkBtn('Cancel', destroy);
-  const confirm = mkBtn('Save', 'green', async () => {
+  const confirm = mkBtn('Save', 'primary', async () => {
     await saveCustomFields(selection);
     toast('Custom fields saved for this site');
     destroy();

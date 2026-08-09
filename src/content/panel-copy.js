@@ -26,3 +26,14 @@ export function getPanelCopy(entryCount, { locked = false, error = '' } = {}) {
 export function shouldFillSingleEntry(entryCount, { locked = false, error = '' } = {}) {
   return entryCount === 1 && !locked && !error;
 }
+
+/** Only skip the TOTP chooser when the site itself has exactly one usable account. */
+export function shouldFillSingleTotpEntry(entries, { locked = false, error = '' } = {}) {
+  const matches = Array.from(entries || []);
+  return matches.length === 1 && matches[0]?.hasTotp === true && !locked && !error;
+}
+
+/** Keep TOTP selection deterministic without ever silently choosing among multiple accounts. */
+export function totpCandidates(entries) {
+  return Array.from(entries || []).filter((entry) => entry?.hasTotp === true);
+}

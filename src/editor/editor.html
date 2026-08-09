@@ -10,6 +10,7 @@
     <header class="editor-header">
       <nav class="editor-tabs" role="tablist" aria-label="Entry editor sections">
         <button id="tab-edit" class="editor-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-edit" data-tab="edit">Edit</button>
+        <button id="tab-history" class="editor-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-history" data-tab="history" tabindex="-1">History</button>
         <button id="tab-details" class="editor-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-details" data-tab="details" tabindex="-1">Details</button>
       </nav>
     </header>
@@ -32,9 +33,14 @@
                 <select id="entry-group"></select>
               </label>
               <label class="full-field">
-                <span>New password</span>
-                <input id="entry-password" type="password" maxlength="65536" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
-                <small>The current password is never loaded into this window.</small>
+                <span id="entry-password-label">New password</span>
+                <div class="password-input-row">
+                  <input id="entry-password" type="password" maxlength="65536" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
+                  <button id="password-reveal" class="secret-reveal" type="button" aria-label="Show new password" title="Show new password">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+                  </button>
+                </div>
+                <small id="entry-password-help">The current password is never loaded into this window.</small>
               </label>
               <label class="full-field">
                 <span>URL</span>
@@ -46,6 +52,18 @@
               </label>
             </div>
           </section>
+
+          <details id="url-editor" class="card expandable-card">
+            <summary>
+              <span>Additional URLs</span>
+              <span id="url-count" class="count-badge">0</span>
+            </summary>
+            <div class="details-body">
+              <p class="hint">KeePassXC-compatible <code>KP2A_URL*</code> addresses. Any of these URLs can match this entry.</p>
+              <div id="url-list"></div>
+              <button id="url-add" class="secondary-button add-button" type="button">+ Add URL</button>
+            </div>
+          </details>
 
           <details id="totp-editor" class="card expandable-card">
             <summary>
@@ -79,13 +97,36 @@
             </div>
           </details>
 
+          <details id="attachment-editor" class="card expandable-card">
+            <summary>
+              <span>Attachments</span>
+              <span id="attachment-count" class="count-badge">0</span>
+            </summary>
+            <div class="details-body">
+              <p class="hint">Encrypted inside KDBX. Maximum 5 MB per file and 10 MB per upload.</p>
+              <div id="attachment-list"></div>
+              <input id="attachment-file" type="file" multiple hidden />
+              <button id="attachment-add" class="secondary-button add-button" type="button">+ Add attachment</button>
+              <p id="attachment-status" class="editor-status" role="status" aria-live="polite" hidden></p>
+            </div>
+          </details>
+
           <p id="editor-status" class="editor-status" role="status" aria-live="polite" hidden></p>
 
           <footer class="editor-actions">
+            <button id="delete-entry" class="danger-button" type="button">Move to recycle bin</button>
             <button id="cancel" class="secondary-button" type="button">Cancel</button>
             <button id="save" type="submit">Save &amp; sync</button>
           </footer>
         </form>
+      </section>
+
+      <section id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+        <section class="card history-card">
+          <p class="hint">Restoring creates a new current revision and keeps the present entry in history.</p>
+          <div id="history-list" class="history-list"></div>
+          <p id="history-status" class="editor-status" role="status" aria-live="polite" hidden></p>
+        </section>
       </section>
 
       <section id="panel-details" role="tabpanel" aria-labelledby="tab-details" hidden>

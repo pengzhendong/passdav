@@ -7,11 +7,18 @@ A WebDAV-backed KeePass password manager for the browser. Your `.kdbx` vault liv
 - **Inline field icons** + click-to-select dropdown, matched by domain
 - **TOTP** generation from `otp://` URIs or custom fields
 - **Entry editor** — edit standard fields, Notes, groups, protected custom attributes, and TOTP; a separate Details tab shows selected KDBX metadata without making it editable
+- **Full manual entry lifecycle** — create an entry from the popup with the current site URL prefilled, or move an existing entry to the KeePass recycle bin; both operations are encrypted, backed up, conflict-checked, and synced to WebDAV
+- **Recycle bin and entry history** — browse and restore recycled entries from the popup, inspect prior revisions in the editor, and restore a revision without discarding the current state
+- **Password generator** — creates a 16-character password by default with Web Crypto, unbiased character selection, configurable groups and symbols, exclusions, no-repeat mode, an entropy-based strength meter, and session-only copied-password history
+- **Offline password health** — scans only inside the trusted unlocked service worker for missing, weak, reused, and expired passwords; no password or hash is sent to an external service
+- **Multiple URLs** — reads and writes KeePassXC-compatible `KP2A_URL*` fields and matches any configured URL without exposing them to web pages
+- **Encrypted attachments** — lists, downloads, adds, replaces, and removes KDBX attachments from the trusted editor with conservative size limits and revision history
 - **TOTP editor** — set, replace, or remove a protected KeePassXC-compatible `otp` field using a Base32 secret or `otpauth://` URI
 - **Field detection & fill mechanics** adapted from [KeePassXC-Browser](https://github.com/keepassxreboot/keepassxc-browser) (`content/fields.js`, `content/fill.js`, `content/form.js`) — visibility/overlay checks, search-field filtering, username/password combination pairing, and the full focus→keydown→beforeinput→input→keyup→change event sequence that React/Vue forms need
 - **Segmented TOTP** — detects 6-box (or 4+) 2FA fields and fills them digit-by-digit
 - **Save-credentials banner** — watches form submits, offers New/Update/Ignore, supports group selection and multiple-match selection, and writes back to the kdbx via WebDAV (`If-Match` guarded)
 - **New database creation** — creates a password-only KDBX 4 database with Argon2id (64 MiB, 3 iterations, parallelism 2) and uploads it with `If-None-Match: *`, so an existing remote file is never intentionally overwritten
+- **Safe master-password changes** — verifies the current password, re-encrypts and reopens the candidate KDBX, preserves keyfile requirements, creates an encrypted pre-change backup, writes with `If-Match`, then locks and clears Quick Unlock
 - **Custom login fields** — per-site guided picker to override auto-detection (username → password → totp → submit)
 - **Site exceptions** — ported `kpxcSites` heuristics (Google/PayPal/Apple/eBay/Microsoft/Steam submit-button & TOTP overrides, etc.)
 - **Optional WebDAV keyfile** — fetches a `.key`/`.keyx` file into the service worker and combines it with the master password
@@ -22,6 +29,7 @@ A WebDAV-backed KeePass password manager for the browser. Your `.kdbx` vault liv
 - **Site-aware popup** — shows matching credentials by default, searches the whole Vault, and falls back to all accounts when a site has no match; a cross-site manual fill requires a short-lived capability bound to the selected entry, tab, and page
 - **Offline read-only unlock** — when WebDAV is temporarily unreachable, a previously cached encrypted Vault can still be opened (keyfile-based Vaults still require WebDAV)
 - **Encrypted local backups** — retains the five most recent pre-write KDBX snapshots per Vault, with download and ETag-protected restore controls
+- **Three-way WebDAV merge** — on an ETag conflict, automatically merges only changes proven to be on different KDBX objects from a verified encrypted common base; same-entry/group conflicts are preserved as encrypted backups and rejected for manual review
 - **Automatic field detection** — like KeePassXC-Browser, a content script scans HTTP(S) pages as they load; secrets remain behind service-worker checks and page-bound fill tokens
 
 Popup action icons use Fork Awesome glyphs (CC BY 3.0); the “Redetect login fields” button matches KeePassXC-Browser's `list-alt` icon.
