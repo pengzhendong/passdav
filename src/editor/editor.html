@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PassDav — Edit entry</title>
+    <link rel="stylesheet" href="editor.css" />
+  </head>
+  <body>
+    <header class="editor-header">
+      <nav class="editor-tabs" role="tablist" aria-label="Entry editor sections">
+        <button id="tab-edit" class="editor-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-edit" data-tab="edit">Edit</button>
+        <button id="tab-details" class="editor-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-details" data-tab="details" tabindex="-1">Details</button>
+      </nav>
+    </header>
+
+    <main>
+      <section id="panel-edit" role="tabpanel" aria-labelledby="tab-edit">
+        <form id="entry-form">
+          <section class="card">
+            <div class="field-grid">
+              <label class="full-field">
+                <span>Title</span>
+                <input id="entry-title" type="text" maxlength="65536" autocomplete="off" />
+              </label>
+              <label>
+                <span>Username</span>
+                <input id="entry-username" type="text" maxlength="65536" autocomplete="off" />
+              </label>
+              <label>
+                <span>Group</span>
+                <select id="entry-group"></select>
+              </label>
+              <label class="full-field">
+                <span>New password</span>
+                <input id="entry-password" type="password" maxlength="65536" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
+                <small>The current password is never loaded into this window.</small>
+              </label>
+              <label class="full-field">
+                <span>URL</span>
+                <input id="entry-url" type="text" maxlength="65536" autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="full-field">
+                <span>Notes</span>
+                <textarea id="entry-notes" maxlength="65536" rows="2" autocomplete="off"></textarea>
+              </label>
+            </div>
+          </section>
+
+          <details id="totp-editor" class="card expandable-card">
+            <summary>
+              <span>TOTP</span>
+              <span id="totp-status" class="summary-status">Not configured</span>
+            </summary>
+            <div class="details-body">
+              <p class="hint">The current Seed or complete <code>otpauth://</code> configuration is loaded here, but hidden by default.</p>
+              <div class="secret-input-row">
+                <input id="entry-totp" type="password" maxlength="8192" autocomplete="off" spellcheck="false" placeholder="Base32 seed or otpauth:// URI" />
+                <button id="totp-reveal" class="secret-reveal" type="button" aria-label="Show TOTP configuration" title="Show TOTP configuration">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+                </button>
+              </div>
+              <label id="totp-remove-label" class="inline-check danger-check" hidden>
+                <input id="totp-remove" type="checkbox" />
+                <span>Remove the current TOTP</span>
+              </label>
+            </div>
+          </details>
+
+          <details id="attribute-editor" class="card expandable-card">
+            <summary>
+              <span>Additional attributes</span>
+              <span id="attribute-count" class="count-badge">0</span>
+            </summary>
+            <div class="details-body">
+              <p class="hint">Custom KDBX fields. Protected values remain encrypted inside the database.</p>
+              <div id="attribute-list"></div>
+              <button id="attribute-add" class="secondary-button add-button" type="button">+ Add attribute</button>
+            </div>
+          </details>
+
+          <p id="editor-status" class="editor-status" role="status" aria-live="polite" hidden></p>
+
+          <footer class="editor-actions">
+            <button id="cancel" class="secondary-button" type="button">Cancel</button>
+            <button id="save" type="submit">Save &amp; sync</button>
+          </footer>
+        </form>
+      </section>
+
+      <section id="panel-details" role="tabpanel" aria-labelledby="tab-details" hidden>
+        <section class="card metadata-card">
+          <div class="metadata-heading">
+            <h2>Entry details</h2>
+            <span class="summary-status">KDBX metadata · read-only</span>
+          </div>
+          <p class="hint">These values are maintained by KeePass and shown for reference.</p>
+          <dl id="metadata-list" class="metadata-list"></dl>
+          <details class="advanced-metadata">
+            <summary>Advanced details</summary>
+            <dl id="metadata-advanced-list" class="metadata-list"></dl>
+          </details>
+        </section>
+      </section>
+    </main>
+
+    <script type="module" src="editor.js"></script>
+  </body>
+</html>

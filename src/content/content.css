@@ -1,0 +1,208 @@
+.passdav-icon-wrap {
+  /* The actual control is isolated in a closed Shadow DOM. */
+  position: absolute !important;
+  z-index: 2147483646 !important;
+}
+
+.passdav-panel {
+  position: absolute;
+  z-index: 2147483647;
+  min-width: 240px;
+  max-width: 320px;
+  background: #ffffff;
+  color: #172033;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  overflow: hidden;
+}
+
+.passdav-panel-header {
+  padding: 7px 10px;
+  font-weight: 600;
+  font-size: 12px;
+  color: #475569;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.passdav-loading,
+.passdav-empty {
+  padding: 10px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.passdav-panel-unlock {
+  display: block;
+  width: calc(100% - 20px);
+  margin: 0 10px 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: #059669;
+  color: #ffffff;
+  font: 600 12px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  cursor: pointer;
+}
+.passdav-panel-unlock:hover { background: #047857; }
+.passdav-panel-unlock:focus-visible { outline: 2px solid #10b981; outline-offset: 2px; }
+.passdav-panel-unlock:disabled { opacity: 0.6; cursor: wait; }
+
+.passdav-entry {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.passdav-entry:hover {
+  background: #f5f3ff;
+}
+.passdav-entry-title {
+  font-weight: 500;
+}
+.passdav-entry-user {
+  color: #64748b;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+
+/* --- save-credentials banner --- */
+.passdav-banner-wrap {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  z-index: 2147483646;
+}
+.passdav-banner {
+  margin: 12px auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #ffffff;
+  color: #172033;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 14px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+.passdav-banner-icon {
+  font-size: 18px;
+}
+.passdav-banner-user {
+  color: #64748b;
+  font-size: 12px;
+}
+.passdav-banner-buttons {
+  display: flex;
+  gap: 6px;
+}
+.passdav-banner-select-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #64748b;
+  font-size: 11px;
+}
+.passdav-banner-select {
+  max-width: 180px;
+  background: #f8fafc;
+  color: #172033;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  padding: 4px 5px;
+  font: inherit;
+}
+.passdav-banner-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  color: #fff;
+}
+.passdav-banner-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.passdav-banner-btn-green { background: #10b981; }
+.passdav-banner-btn-orange { background: #f59e0b; }
+.passdav-banner-btn-red { background: #ef4444; }
+
+/* --- toast --- */
+.passdav-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #ffffff;
+  color: #172033;
+  border: 1px solid #10b981;
+  border-radius: 8px;
+  padding: 10px 16px;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+  z-index: 2147483647;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.16);
+}
+.passdav-toast-error {
+  border-color: #ef4444;
+}
+
+/* --- custom fields picker --- */
+.passdav-picker-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #ffffff;
+  color: #172033;
+  border-bottom: 1px solid #059669;
+  padding: 10px 16px;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+  z-index: 2147483646;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+}
+.passdav-picker-title {
+  font-weight: 700;
+  color: #047857;
+}
+.passdav-picker-step {
+  flex: 1;
+}
+.passdav-picker-buttons {
+  display: flex;
+  gap: 6px;
+}
+.passdav-picker-btn {
+  border: 1px solid #e2e8f0;
+  background: transparent;
+  color: #172033;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.passdav-picker-btn-green {
+  background: #10b981;
+  border-color: #10b981;
+  color: #fff;
+  font-weight: 600;
+}
+.passdav-picker-hover {
+  outline: 2px solid #059669 !important;
+  outline-offset: 1px !important;
+  background-color: rgba(5, 150, 105, 0.08) !important;
+  cursor: crosshair !important;
+}

@@ -1,0 +1,582 @@
+import { MSG } from '../lib/messages.js';
+import { chromeFaviconUrl, faviconFallback } from '../lib/favicon.js';
+import { filterEntriesForPopup, groupEntriesForPage } from '../lib/entry-sort.js';
+import { lockedViewModel, unlockInputModel } from '../lib/popup-state.js';
+import { matchesEntryUrl } from '../lib/url-match.js';
+
+const $ = (s) => document.querySelector(s);
+
+let state = { locked: true, hasWebdavAuth: false, configured: false };
+let stateReady = false;
+let unlockRequestPending = false;
+let unlockAttemptId = 0;
+let timingStatusTimer = null;
+let activePageUrl = '';
+let collapsedGroups = new Set();
+const COLLAPSED_GROUPS_KEY = 'passdav:collapsed-groups';
+const UNLOCK_TIMING_DISPLAY_MS = 1200;
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === MSG.UNLOCK_PROGRESS && typeof message.text === 'string') {
+    showLockedNotice(message.text);
+    if (message.stage === 'local-ready') void revealLocalVault(message);
+  }
+});
+
+init();
+
+async function init() {
+  $('#open-options').addEventListener('click', openOptions);
+  $('#setup-action').addEventListener('click', openOptions);
+  $('#custom-fields').addEventListener('click', async (e) => {
+    e.preventDefault();
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id !== undefined) {
+      await send(MSG.ENSURE_PAGE_INTEGRATION, { tabId: tab.id });
+      await sendToTab(tab.id, { type: 'passdav:start-custom-fields' });
+    }
+    window.close();
+  });
+  $('#lock-btn').addEventListener('click', () => {
+    unlockAttemptId += 1;
+    unlockRequestPending = false;
+    void send(MSG.LOCK).then(refresh);
+  });
+  $('#unlock-form').addEventListener('submit', onUnlock);
+  $('#kdbx-pass').addEventListener('input', updateUnlockMode);
+  $('#search').addEventListener('input', () => renderList(state.entries || []));
+  $('#redetect-fields').addEventListener('click', redetectFields);
+  try {
+    await loadCollapsedGroups();
+    await ensureActivePageIntegration();
+    await refresh();
+  } catch (error) {
+    showError(error?.message || String(error));
+  }
+}
+
+async function refresh() {
+  const res = await send(MSG.GET_STATE);
+  if (!res?.ok) {
+    stateReady = false;
+    $('#locked-view').hidden = false;
+    $('#unlocked-view').hidden = true;
+    $('#lock-btn').hidden = true;
+    $('#unlock-form').hidden = true;
+    showLockedNotice(res?.error || 'Unable to connect to PassDav service worker.', 'error');
+    return false;
+  }
+  state = { ...state, ...res?.data };
+  stateReady = true;
+  hideError();
+  $('#lock-btn').hidden = state.locked;
+  $('#locked-view').hidden = !state.locked;
+  $('#unlocked-view').hidden = state.locked;
+  updateUnlockMode();
+  const unlockedStatus = $('#unlocked-status');
+  unlockedStatus.hidden = !state.readOnly;
+  unlockedStatus.textContent = state.readOnly
+    ? state.readOnlyReason || 'This Vault session is read-only.'
+    : '';
+
+  if (state.locked) {
+    renderLockedView();
+  } else {
+    activePageUrl = await getActivePageUrl();
+    const res2 = await send(MSG.GET_ALL_ENTRIES);
+    state.entries = res2?.data?.entries || [];
+    state.customIcons = res2?.data?.customIcons || {};
+    renderList(state.entries);
+  }
+  focusPrimaryInput();
+  return true;
+}
+
+function openOptions(event) {
+  event?.preventDefault();
+  chrome.runtime.openOptionsPage();
+}
+
+function renderLockedView() {
+  const model = lockedViewModel(state);
+  $('#unlock-form').hidden = !model.canUnlock;
+  if (model.message) showLockedNotice(model.message, model.tone, model.showSettings);
+  else hideLockedNotice();
+  updateUnlockMode();
+}
+
+function focusPrimaryInput() {
+  const target = state.locked
+    ? $('#unlock-form').hidden ? $('#setup-action') : $('#kdbx-pass')
+    : $('#search');
+  requestAnimationFrame(() => {
+    if (!target.hidden && !target.closest('[hidden]')) {
+      target.focus({ preventScroll: true });
+    }
+  });
+}
+
+async function ensureActivePageIntegration() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id === undefined || !/^https?:/i.test(tab.url || '')) return;
+  const result = await send(MSG.ENSURE_PAGE_INTEGRATION, { tabId: tab.id });
+  if (!result?.ok) {
+    throw new Error(`Unable to add PassDav to this page: ${result?.error || 'unknown error'}`);
+  }
+}
+
+async function onUnlock(e) {
+  e.preventDefault();
+  const attemptId = ++unlockAttemptId;
+  hideError();
+  const button = $('#unlock-submit');
+  button.disabled = true;
+  button.textContent = 'Unlocking…';
+  try {
+    // A very fast click can happen before the initial GET_STATE reply arrives.
+    if (!stateReady && !(await refresh())) return;
+    if (!state.configured) {
+      showError('Open Settings and save the WebDAV Base URL and Vault path first.');
+      return;
+    }
+    if (state.hasWebdavPermission === false) {
+      showError('Open Settings and save again to grant access only to your WebDAV server.');
+      return;
+    }
+    if (!state.hasWebdavAuth) {
+      showError('Open Settings, enter the WebDAV user and password, then click Save all settings.');
+      return;
+    }
+    const password = $('#kdbx-pass').value;
+    const quickUnlockRequested = state.quickUnlockAvailable && password.length === 0;
+    showLockedNotice(quickUnlockRequested ? 'Unlocking saved session…' : 'Unlocking vault…');
+    unlockRequestPending = true;
+    const res = await send(
+      quickUnlockRequested ? MSG.QUICK_UNLOCK : MSG.UNLOCK,
+      quickUnlockRequested ? {} : { password },
+    );
+    if (attemptId !== unlockAttemptId) return;
+    unlockRequestPending = false;
+    if (!res?.ok) {
+      await refresh();
+      showError(res?.error || (quickUnlockRequested ? 'Quick unlock expired; enter the master password.' : 'Unlock failed'));
+      return;
+    }
+    const quickUnlock = res?.data?.quickUnlock === true;
+    const timings = res?.data?.timings;
+    $('#kdbx-pass').value = '';
+    await refresh();
+    if (new URLSearchParams(location.search).get('standalone') === 'unlock') {
+      window.close();
+      return;
+    }
+    const timingText = Number.isFinite(Number(timings?.localReadyMs))
+      ? `${quickUnlock ? 'Quick unlock' : 'Local vault ready'} in ${formatDuration(timings.localReadyMs)} · Synced in ${formatDuration(timings?.totalMs)} · Argon2 ${formatDuration(timings?.argon2Ms)}`
+      : quickUnlock
+        ? `Quick unlock · ${formatDuration(timings?.totalMs)}`
+        : `Unlocked in ${formatDuration(timings?.totalMs)} · Argon2 ${formatDuration(timings?.argon2Ms)} · WebDAV ${formatDuration(timings?.webdavMs)}`;
+    showTimingStatus(timingText, UNLOCK_TIMING_DISPLAY_MS);
+  } catch (error) {
+    if (attemptId !== unlockAttemptId) return;
+    unlockRequestPending = false;
+    await refresh().catch(() => false);
+    showError(error?.message || String(error));
+  } finally {
+    button.disabled = false;
+    updateUnlockMode();
+  }
+}
+
+function updateUnlockMode() {
+  const model = unlockInputModel(state);
+  const button = $('#unlock-submit');
+  if (!button.disabled) button.textContent = model.button;
+  $('#unlock-label').textContent = model.label;
+  $('#kdbx-pass').placeholder = model.placeholder;
+}
+
+async function revealLocalVault(message) {
+  // The worker has cryptographically validated the cached KDBX, but keeps it
+  // read-only until WebDAV confirms its ETag. refresh() reads the authoritative
+  // state so a nearly simultaneous remote completion cannot be overwritten by
+  // stale popup state.
+  if (!(await refresh())) return;
+  if (!unlockRequestPending) return;
+  if (state.locked) return;
+  $('#kdbx-pass').value = '';
+  showTimingStatus(`Vault ready in ${formatDuration(message.localReadyMs)} · syncing…`);
+}
+
+function showTimingStatus(text, hideAfterMs = 0) {
+  if (timingStatusTimer) clearTimeout(timingStatusTimer);
+  timingStatusTimer = null;
+  const status = $('#quick-unlock-status');
+  status.classList.remove('is-hiding');
+  status.hidden = false;
+  status.textContent = text;
+  if (!hideAfterMs) return;
+  timingStatusTimer = setTimeout(() => {
+    status.classList.add('is-hiding');
+    timingStatusTimer = setTimeout(() => {
+      status.hidden = true;
+      status.classList.remove('is-hiding');
+      timingStatusTimer = null;
+    }, 180);
+  }, hideAfterMs);
+}
+
+function showError(message) {
+  $('#err').textContent = message;
+  $('#err').hidden = false;
+}
+
+function hideError() {
+  $('#err').textContent = '';
+  $('#err').hidden = true;
+}
+
+function showLockedNotice(message, tone = 'info', showSettings = false) {
+  const notice = $('#locked-notice');
+  $('#status-line').textContent = message;
+  $('#setup-action').hidden = !showSettings;
+  notice.dataset.tone = tone;
+  notice.hidden = false;
+}
+
+function hideLockedNotice() {
+  const notice = $('#locked-notice');
+  notice.hidden = true;
+  $('#status-line').textContent = '';
+  $('#setup-action').hidden = true;
+  delete notice.dataset.tone;
+}
+
+async function redetectFields() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id !== undefined) {
+    await send(MSG.ENSURE_PAGE_INTEGRATION, { tabId: tab.id });
+    await sendToTab(tab.id, { type: MSG.REDETECT_FIELDS });
+  }
+  window.close();
+}
+
+function renderList(entries) {
+  const q = $('#search').value.trim();
+  const filtered = filterEntriesForPopup(entries, activePageUrl, q);
+  const groups = groupEntriesForPage(filtered, activePageUrl);
+  const searching = Boolean(q);
+  const showingAllForUnmatchedSite = !searching
+    && Boolean(activePageUrl)
+    && entries.length > 0
+    && !entries.some((entry) => matchesEntryUrl(entry?.url, activePageUrl));
+  $('#entry-list-context').hidden = !showingAllForUnmatchedSite;
+
+  const ul = $('#entry-list');
+  ul.innerHTML = '';
+  if (!groups.length) {
+    const empty = document.createElement('li');
+    empty.className = 'entry-list-empty';
+    empty.textContent = searching
+      ? 'No entries match your search.'
+      : activePageUrl
+        ? 'No entries match this site.'
+        : 'No entries in this Vault.';
+    ul.appendChild(empty);
+    return;
+  }
+  for (const group of groups) {
+    const heading = document.createElement('li');
+    heading.className = 'entry-group-heading';
+    const collapsed = !searching && collapsedGroups.has(group.path);
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'entry-group-toggle';
+    toggle.title = group.path;
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg><span class="entry-group-name"></span><span class="entry-group-count"></span>';
+    toggle.querySelector('.entry-group-name').textContent = group.path.replaceAll('/', ' › ');
+    toggle.querySelector('.entry-group-count').textContent = String(group.entries.length);
+    toggle.addEventListener('click', () => toggleGroup(group.path));
+    heading.appendChild(toggle);
+    ul.appendChild(heading);
+    for (const e of group.entries) appendEntryRow(ul, e, collapsed);
+  }
+}
+
+function appendEntryRow(ul, e, collapsed = false) {
+    const li = document.createElement('li');
+    li.className = 'entry-row';
+    li.hidden = collapsed;
+    const identity = document.createElement('div');
+    identity.className = 'entry-identity';
+    const favicon = document.createElement('span');
+    favicon.className = 'entry-favicon';
+    favicon.setAttribute('aria-hidden', 'true');
+    const fallback = faviconFallback(e.url, e.title);
+    favicon.textContent = fallback.label;
+    favicon.style.setProperty('--favicon-fallback', fallback.color);
+    // Keep the Chrome API call bound to chrome.runtime. Passing getURL as a
+    // bare callback can throw "Illegal invocation" in extension pages.
+    const iconUrls = [
+      e.customIconId ? state.customIcons?.[e.customIconId] : null,
+      chromeFaviconUrl(e.url, (path) => chrome.runtime.getURL(path)),
+    ].filter(Boolean);
+    if (iconUrls.length) {
+      const image = document.createElement('img');
+      image.alt = '';
+      let nextIcon = 0;
+      image.addEventListener('load', () => favicon.classList.add('has-icon'));
+      image.addEventListener('error', () => {
+        favicon.classList.remove('has-icon');
+        if (nextIcon < iconUrls.length) image.src = iconUrls[nextIcon++];
+        else image.remove();
+      });
+      favicon.appendChild(image);
+      image.src = iconUrls[nextIcon++];
+    }
+    const main = document.createElement('div');
+    main.className = 'entry-main';
+    main.innerHTML = '<span class="entry-title"></span>';
+    main.querySelector('.entry-title').textContent = e.title || '(untitled)';
+    const username = document.createElement('button');
+    username.type = 'button';
+    username.className = 'entry-user';
+    username.textContent = e.username || '';
+    username.disabled = !e.username;
+    if (e.username) {
+      username.title = 'Copy username';
+      username.setAttribute('aria-label', `Copy username ${e.username}`);
+      username.addEventListener('click', () => copyUsername(e.username, username));
+    }
+    main.appendChild(username);
+    identity.tabIndex = 0;
+    identity.setAttribute('role', 'button');
+    identity.setAttribute('aria-label', `Fill ${e.title || 'entry'}`);
+    identity.title = 'Fill this login';
+    identity.addEventListener('click', (event) => {
+      if (event.target.closest('button')) return;
+      void fillEntryFromPopup(e.id);
+    });
+    identity.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      void fillEntryFromPopup(e.id);
+    });
+    const actions = document.createElement('div');
+    actions.className = 'entry-actions';
+    if (e.hasTotp) {
+      const t = document.createElement('button');
+      t.className = 'ghost totp-button';
+      t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>';
+      t.title = 'Copy TOTP code';
+      t.setAttribute('aria-label', 'Copy TOTP code');
+      t.addEventListener('click', () => copyTotp(e.id, t));
+      actions.appendChild(t);
+    }
+    const editEntry = document.createElement('button');
+    editEntry.className = 'ghost entry-edit-button';
+    editEntry.title = 'Edit entry';
+    editEntry.setAttribute('aria-label', `Edit ${e.title || 'entry'}`);
+    editEntry.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>';
+    editEntry.addEventListener('click', () => openEntryEditorWindow(e.id));
+    actions.appendChild(editEntry);
+    const copy = document.createElement('button');
+    copy.className = 'ghost copy-button';
+    copy.title = 'Copy password';
+    copy.setAttribute('aria-label', 'Copy password');
+    copy.innerHTML = '<svg viewBox="0 0 1792 1792" aria-hidden="true"><path d="M1664 1632V544c0-17-15-32-32-32H544c-17 0-32 15-32 32v1088c0 17 15 32 32 32h1088c17 0 32-15 32-32zm128-1088v1088c0 88-72 160-160 160H544c-88 0-160-72-160-160V544c0-88 72-160 160-160h1088c88 0 160 72 160 160zm-384-384v160h-128V160c0-17-15-32-32-32H160c-17 0-32 15-32 32v1088c0 17 15 32 32 32h160v128H160c-88 0-160-72-160-160V160C0 72 72 0 160 0h1088c88 0 160 72 160 160z"/></svg>';
+    copy.addEventListener('click', () => copyPassword(e.id, copy));
+    actions.appendChild(copy);
+    identity.append(favicon, main);
+    li.append(identity, actions);
+    ul.appendChild(li);
+}
+
+async function openEntryEditorWindow(entryId) {
+  const url = chrome.runtime.getURL(`src/editor/editor.html?entryId=${encodeURIComponent(entryId)}`);
+  const width = 500;
+  const height = 580;
+  try {
+    const current = await chrome.windows.getCurrent();
+    const position = editorWindowPosition(current, width, height);
+    await chrome.windows.create({
+      url,
+      type: 'popup',
+      width,
+      height,
+      left: position.left,
+      top: position.top,
+      focused: true,
+    });
+  } catch {
+    await chrome.tabs.create({ url });
+  }
+  window.close();
+}
+
+async function fillEntryFromPopup(entryId) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id === undefined || !/^https?:/i.test(tab.url || '')) {
+    showEntryActionError('Open a login page before filling an entry.');
+    return;
+  }
+  const integration = await send(MSG.ENSURE_PAGE_INTEGRATION, { tabId: tab.id });
+  if (!integration?.ok) {
+    showEntryActionError(integration?.error || 'Unable to add PassDav to this page.');
+    return;
+  }
+  const authorization = await send(MSG.AUTHORIZE_MANUAL_FILL, { tabId: tab.id, entryId });
+  if (!authorization?.ok || !authorization.data?.manualFillToken) {
+    showEntryActionError(authorization?.error || 'Unable to authorize this fill.');
+    return;
+  }
+  const result = await sendToTab(tab.id, {
+    type: MSG.FILL_FROM_POPUP,
+    entryId,
+    manualFillToken: authorization.data.manualFillToken,
+  });
+  if (!result?.ok) {
+    showEntryActionError(result?.error || 'Unable to fill this entry.');
+    return;
+  }
+  window.close();
+}
+
+function showEntryActionError(message) {
+  const status = $('#unlocked-status');
+  status.hidden = false;
+  status.textContent = message;
+}
+
+function editorWindowPosition(current, width, height) {
+  const screenLeft = Number.isFinite(screen.availLeft) ? screen.availLeft : 0;
+  const screenTop = Number.isFinite(screen.availTop) ? screen.availTop : 0;
+  const screenWidth = Number.isFinite(screen.availWidth) ? screen.availWidth : width;
+  const screenHeight = Number.isFinite(screen.availHeight) ? screen.availHeight : height;
+  const maxLeft = screenLeft + Math.max(0, screenWidth - width);
+  const maxTop = screenTop + Math.max(0, screenHeight - height);
+  const browserLeft = Number.isFinite(current?.left) ? current.left : screenLeft;
+  const browserTop = Number.isFinite(current?.top) ? current.top : screenTop;
+  const browserWidth = Number.isFinite(current?.width) ? current.width : screenWidth;
+  const browserHeight = Number.isFinite(current?.height) ? current.height : screenHeight;
+  const desiredLeft = browserLeft + browserWidth - width - 20;
+  const desiredTop = browserTop + Math.round((browserHeight - height) / 2);
+  return {
+    left: Math.round(Math.min(maxLeft, Math.max(screenLeft, desiredLeft))),
+    top: Math.round(Math.min(maxTop, Math.max(screenTop, desiredTop))),
+  };
+}
+
+async function loadCollapsedGroups() {
+  try {
+    const { [COLLAPSED_GROUPS_KEY]: stored } = await chrome.storage.local.get(COLLAPSED_GROUPS_KEY);
+    collapsedGroups = new Set(Array.isArray(stored) ? stored.filter((item) => typeof item === 'string') : []);
+  } catch {
+    collapsedGroups = new Set();
+  }
+}
+
+function toggleGroup(path) {
+  if (collapsedGroups.has(path)) collapsedGroups.delete(path);
+  else collapsedGroups.add(path);
+  void chrome.storage.local.set({ [COLLAPSED_GROUPS_KEY]: [...collapsedGroups] }).catch(() => {});
+  renderList(state.entries || []);
+}
+
+async function getActivePageUrl() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return typeof tab?.url === 'string' ? tab.url : '';
+  } catch {
+    return '';
+  }
+}
+
+async function copyPassword(id, btn) {
+  try {
+    const res = await send(MSG.GET_ENTRY_PASSWORD, { entryId: id });
+    const password = res?.data?.password;
+    if (typeof password !== 'string') {
+      flash(btn, '—');
+      return;
+    }
+    await navigator.clipboard.writeText(password);
+    flash(btn, '✓');
+  } catch {
+    flash(btn, '—');
+  }
+}
+
+async function copyUsername(value, btn) {
+  try {
+    await navigator.clipboard.writeText(value);
+    flash(btn, '✓ Copied', 1200);
+  } catch {
+    flash(btn, '—');
+  }
+}
+
+async function copyTotp(id, btn) {
+  try {
+    const res = await send(MSG.GET_TOTP, { entryId: id });
+    const code = res?.data?.code;
+    if (!code) {
+      flash(btn, '—');
+      return;
+    }
+    await navigator.clipboard.writeText(code);
+    flash(btn, `✓ ${code}`, 2000);
+  } catch {
+    flash(btn, '—');
+  }
+}
+
+function flash(btn, text, duration = 1500) {
+  const old = btn.innerHTML;
+  if (String(text).length > 2) btn.classList.add('is-feedback');
+  btn.textContent = text;
+  setTimeout(() => {
+    btn.innerHTML = old;
+    btn.classList.remove('is-feedback');
+  }, duration);
+}
+
+function formatDuration(milliseconds) {
+  const value = Number(milliseconds);
+  if (!Number.isFinite(value)) return '—';
+  return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`;
+}
+
+function send(type, payload = {}) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage({ type, ...payload }, (response) => {
+        const error = chrome.runtime.lastError;
+        const result = response || { ok: false, error: error?.message || 'No response from PassDav.' };
+        if (!result.ok && /^Unknown message:/i.test(result.error || '')) {
+          resolve({
+            ok: false,
+            error: 'PassDav was updated while an older background process was still running. Reload PassDav on chrome://extensions, then unlock the Vault again.',
+          });
+          return;
+        }
+        resolve(result);
+      });
+    } catch (error) {
+      resolve({ ok: false, error: error?.message || String(error) });
+    }
+  });
+}
+
+function sendToTab(tabId, message) {
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.sendMessage(tabId, message, (response) => {
+        const error = chrome.runtime.lastError;
+        resolve(response || { ok: !error, error: error?.message || '' });
+      });
+    } catch (error) {
+      resolve({ ok: false, error: error?.message || String(error) });
+    }
+  });
+}

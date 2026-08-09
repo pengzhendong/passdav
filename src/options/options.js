@@ -1,0 +1,281 @@
+import { MSG } from '../lib/messages.js';
+import { deleteVaultBackup, getVaultBackup, listVaultBackups } from '../lib/vault-cache.js';
+import { assertSafeWebdavUrl } from '../lib/webdav.js';
+
+const $ = (s) => document.querySelector(s);
+let savedWebdavUser = '';
+let messageTimer = null;
+
+init();
+
+async function init() {
+  setupTabs();
+  const res = await send(MSG.GET_CONFIG);
+  if (!res?.ok) show(res?.error || 'Unable to load settings.');
+  const cfg = res?.data?.config || {};
+  $('#url').value = cfg.url || '';
+  $('#kdbxPath').value = cfg.kdbxPath || '';
+  $('#keyfilePath').value = cfg.keyfilePath || '';
+  $('#idleTimeoutSec').value = cfg.idleTimeoutSec || 900;
+  $('#autoFillSingleTotp').checked = cfg.autoFillSingleTotp === true;
+  $('#autoSubmit').checked = cfg.autoSubmit === true;
+  $('#credentialStorage').value = cfg.credentialStorage || 'session';
+  savedWebdavUser = cfg.webdavUser || '';
+  $('#wd-user').value = savedWebdavUser;
+
+  $('#save-config').addEventListener('click', saveConfig);
+  $('#create-vault').addEventListener('click', createVault);
+  $('#backup-list').addEventListener('click', onBackupAction);
+  await refreshBackups();
+}
+
+function setupTabs() {
+  const tabs = [...document.querySelectorAll('.settings-tab')];
+  const requested = location.hash.replace(/^#/, '');
+  const initial = tabs.some((tab) => tab.dataset.tab === requested) ? requested : 'settings';
+  selectTab(initial);
+
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => selectTab(tab.dataset.tab, true));
+    tab.addEventListener('keydown', (event) => {
+      const current = tabs.indexOf(tab);
+      let next = null;
+      if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabs.length - 1;
+      if (next === null) return;
+      event.preventDefault();
+      selectTab(tabs[next].dataset.tab, true);
+    });
+  }
+}
+
+function selectTab(name, focus = false) {
+  const tabs = [...document.querySelectorAll('.settings-tab')];
+  for (const tab of tabs) {
+    const active = tab.dataset.tab === name;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    const panel = document.querySelector(`#${tab.getAttribute('aria-controls')}`);
+    if (panel) panel.hidden = !active;
+    if (active && focus) tab.focus();
+  }
+  history.replaceState(null, '', `#${name}`);
+}
+
+async function saveConfig() {
+  if (await persistSettings()) {
+    show('Settings saved.');
+    await refreshBackups();
+  }
+}
+
+async function persistSettings() {
+  const url = $('#url').value.trim().replace(/\/+$/, '');
+  const kdbxPath = $('#kdbxPath').value.trim().replace(/^\/+/, '');
+  const user = $('#wd-user').value.trim();
+  const pass = $('#wd-pass').value;
+  if (!url) { show('Enter the WebDAV Base URL.', 'error'); return false; }
+  if (!kdbxPath) { show('Enter the Vault path.', 'error'); return false; }
+  if (pass && !user) { show('Enter the WebDAV user before saving its password.', 'error'); return false; }
+  if (user !== savedWebdavUser && !pass) {
+    show('Enter the WebDAV password when changing the WebDAV user.', 'error');
+    return false;
+  }
+  if (!(await requestWebdavPermission(url))) {
+    show('WebDAV access is unavailable. Check PassDav site access in Chrome extension settings.', 'error');
+    return false;
+  }
+
+  const config = {
+    url,
+    kdbxPath,
+    keyfilePath: $('#keyfilePath').value.trim().replace(/^\/+/, ''),
+    strategy: 'remember',
+    credentialStorage: $('#credentialStorage').value,
+    idleTimeoutSec: Number($('#idleTimeoutSec').value) || 900,
+    autoFillSingleTotp: $('#autoFillSingleTotp').checked,
+    autoSubmit: $('#autoSubmit').checked,
+    webdavUser: user,
+  };
+  const res = await send(MSG.SAVE_CONFIG, { config });
+  if (!res?.ok) {
+    show(res?.error || 'Save failed.', 'error');
+    return false;
+  }
+
+  // The password is intentionally not part of the saved config. When a new
+  // password is provided, save it through the separate credential channel.
+  if (pass) {
+    const credRes = await send(MSG.SAVE_CREDENTIAL, { webdavUser: user, webdavPass: pass });
+    if (!credRes?.ok) {
+      show(credRes?.error || 'WebDAV credentials could not be saved.', 'error');
+      return false;
+    }
+    $('#wd-pass').value = '';
+    savedWebdavUser = user;
+  }
+  return true;
+}
+
+async function requestWebdavPermission(value) {
+  try {
+    const parsed = new URL(assertSafeWebdavUrl(value));
+    const permission = { origins: [`${parsed.protocol}//${parsed.host}/*`] };
+    if (await chrome.permissions.contains(permission)) return true;
+    return await chrome.permissions.request(permission);
+  } catch {
+    show('The WebDAV Base URL is invalid.', 'error');
+    return false;
+  }
+}
+
+async function createVault() {
+  const password = $('#new-kdbx-pass').value;
+  const confirmation = $('#confirm-kdbx-pass').value;
+  if (Array.from(password).length < 12) {
+    show('Use a master password or passphrase with at least 12 characters.', 'error');
+    return;
+  }
+  if (password !== confirmation) {
+    show('The two master passwords do not match.', 'error');
+    return;
+  }
+  if ($('#keyfilePath').value.trim()) {
+    show('Clear Keyfile path before creating a database in PassDav.', 'error');
+    return;
+  }
+  const button = $('#create-vault');
+  button.disabled = true;
+  show('Saving settings…', 'progress', 0);
+  try {
+    if (!(await persistSettings())) return;
+    show('Creating and encrypting the new database…', 'progress', 0);
+    const name = $('#database-name').value.trim() || databaseNameFromPath($('#kdbxPath').value);
+    const res = await send(MSG.CREATE_VAULT, {
+      name,
+      password,
+      passwordConfirmation: confirmation,
+    });
+    if (!res?.ok) {
+      show(res?.error || 'Database creation failed.', 'error', 7000);
+      return;
+    }
+    const detail = res.data?.locked
+      ? 'Database created and uploaded. It remained locked because the operation was interrupted; unlock it from the popup.'
+      : res.data?.readOnly
+      ? 'Database created and opened read-only because WebDAV returned no ETag.'
+      : 'Database created, uploaded, and unlocked.';
+    show(detail, res.data?.readOnly ? 'error' : 'success', 7000);
+  } finally {
+    $('#new-kdbx-pass').value = '';
+    $('#confirm-kdbx-pass').value = '';
+    button.disabled = false;
+  }
+}
+
+function databaseNameFromPath(path) {
+  const file = String(path || '').split('/').filter(Boolean).at(-1) || 'Passwords';
+  return file.replace(/\.kdbx$/i, '') || 'Passwords';
+}
+
+async function refreshBackups() {
+  const container = $('#backup-list');
+  const url = configuredVaultUrl();
+  const backups = url ? await listVaultBackups(url) : [];
+  container.innerHTML = '';
+  if (!backups.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'No backups yet. PassDav creates one after each successful Vault write.';
+    container.appendChild(empty);
+    return;
+  }
+  for (const backup of backups) {
+    const row = document.createElement('div');
+    row.className = 'backup-row';
+    row.innerHTML = '<div><strong></strong><small></small></div><div class="backup-actions"></div>';
+    row.querySelector('strong').textContent = new Date(backup.savedAt).toLocaleString();
+    row.querySelector('small').textContent = `${formatBytes(backup.size)} · ${backup.reason === 'before-restore' ? 'before restore' : 'before write'}`;
+    const actions = row.querySelector('.backup-actions');
+    for (const [action, label] of [['download', 'Download'], ['restore', 'Restore'], ['delete', 'Delete']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = action === 'restore' ? 'backup-button restore' : 'backup-button';
+      button.dataset.action = action;
+      button.dataset.id = backup.id;
+      button.textContent = label;
+      actions.appendChild(button);
+    }
+    container.appendChild(row);
+  }
+}
+
+async function onBackupAction(event) {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const { action, id } = button.dataset;
+  button.disabled = true;
+  try {
+    if (action === 'download') {
+      const backup = await getVaultBackup(id);
+      if (!backup) throw new Error('Backup not found');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([backup.buffer], { type: 'application/octet-stream' }));
+      link.download = `passdav-backup-${new Date(backup.savedAt).toISOString().replace(/[:.]/g, '-')}.kdbx`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } else if (action === 'restore') {
+      if (!confirm('Replace the current WebDAV Vault with this encrypted backup? PassDav will preserve the current encrypted version as another backup and then lock.')) return;
+      const res = await send(MSG.RESTORE_BACKUP, { backupId: id });
+      if (!res?.ok) throw new Error(res?.error || 'Restore failed');
+      show('Backup restored. The Vault was locked; unlock it again to verify.', 'success', 7000);
+    } else if (action === 'delete') {
+      if (!confirm('Delete this local encrypted backup?')) return;
+      await deleteVaultBackup(id);
+      show('Backup deleted.');
+    }
+    await refreshBackups();
+  } catch (error) {
+    show(error?.message || String(error), 'error', 7000);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function configuredVaultUrl() {
+  const base = $('#url').value.trim().replace(/\/+$/, '');
+  const path = $('#kdbxPath').value.trim().replace(/^\/+/, '');
+  return base && path ? `${base}/${path}` : '';
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  return value < 1024 * 1024 ? `${(value / 1024).toFixed(1)} KB` : `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function show(text, kind = 'success', timeout = 2500) {
+  const el = $('#msg');
+  if (messageTimer) clearTimeout(messageTimer);
+  messageTimer = null;
+  el.textContent = text;
+  el.dataset.kind = kind;
+  el.hidden = false;
+  if (timeout > 0) {
+    messageTimer = setTimeout(() => {
+      el.hidden = true;
+      messageTimer = null;
+    }, timeout);
+  }
+}
+
+function send(type, payload = {}) {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type, ...payload }, (response) => {
+      const error = chrome.runtime.lastError;
+      resolve(response || { ok: false, error: error?.message || 'No response from PassDav.' });
+    });
+  });
+}

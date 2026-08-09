@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PassDav integration test</title>
+    <style>
+      body { font: 16px sans-serif; padding: 40px; }
+      label { display: block; margin: 12px 0; }
+      input { width: 280px; height: 32px; }
+    </style>
+  </head>
+  <body>
+    <form>
+      <label>Username <input name="username" autocomplete="username"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+      <button type="submit">Sign in</button>
+    </form>
+    <script>
+      const reportPassDav = () => {
+        const count = document.querySelectorAll('[data-passdav-icon-host]').length;
+        if (!count || document.documentElement.dataset.passdavReported) return;
+        document.documentElement.dataset.passdavReported = 'true';
+        fetch(`/passdav-injected?icons=${count}`).catch(() => {});
+      };
+      new MutationObserver(reportPassDav).observe(document.documentElement, { childList: true, subtree: true });
+      reportPassDav();
+    </script>
+  </body>
+</html>
