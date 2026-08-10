@@ -45,6 +45,14 @@ export async function commitArgon2Session(ttlSec) {
     });
     return true;
   } catch {
+    // Never leave an older derived result available after a newer full unlock
+    // could not replace it. Quick Unlock is optional; stale material is not.
+    try {
+      await chrome.storage.session.remove(SESSION_KEY);
+    } catch {
+      // Storage may be unavailable entirely. The pending in-memory result is
+      // still wiped by the finally block below.
+    }
     return false;
   } finally {
     pending.result.fill(0);

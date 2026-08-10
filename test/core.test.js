@@ -53,6 +53,7 @@ import {
 import { createSerializedTaskQueue } from '../src/background/serialized-task-queue.js';
 import { createVaultSessionState } from '../src/background/vault-session-state.js';
 import { buildRedactedDiagnostics } from '../src/lib/diagnostics.js';
+import { assertBrowserSafeKdf, assertKdbxFile } from '../src/background/unlock-controller.js';
 import {
   createRuntimeMessenger,
   sendRuntimeData,
@@ -221,6 +222,32 @@ test('diagnostics report useful state without connection or Vault identifiers', 
   ]) {
     assert.equal(serialized.includes(secret), false);
   }
+});
+
+test('unlock controller rejects non-KDBX data and unsafe Argon2 settings', () => {
+  assert.doesNotThrow(() => assertKdbxFile(readFixture('Argon2.kdbx'), 'vault.kdbx'));
+  assert.throws(
+    () => assertKdbxFile(new Uint8Array([1, 2, 3]).buffer, 'login.html'),
+    /not a KDBX database/,
+  );
+  assert.doesNotThrow(() => assertBrowserSafeKdf({
+    name: 'Argon2id',
+    memoryKiB: 64 * 1024,
+    iterations: 41,
+    parallelism: 2,
+  }));
+  assert.throws(() => assertBrowserSafeKdf({
+    name: 'Argon2id',
+    memoryKiB: 512 * 1024,
+    iterations: 3,
+    parallelism: 2,
+  }), /safe Argon2 limit/);
+  assert.throws(() => assertBrowserSafeKdf({
+    name: 'Argon2d',
+    memoryKiB: 128 * 1024,
+    iterations: 80,
+    parallelism: 8,
+  }), /safe Argon2 limit/);
 });
 
 test('interface language defaults to Chinese and preserves English as an option', () => {
@@ -1072,6 +1099,26 @@ test('session quick unlock reuses Argon2 only after a successful unlock', async 
   assert.equal(consumeArgon2SessionHit(), true);
   assert.equal(consumeArgon2Timings().at(-1)?.source, 'session');
   assert.ok(store.getAllEntries().length > 0);
+  store.clear();
+});
+
+test('failed Quick Unlock persistence removes an older session result', async (t) => {
+  const originalChrome = globalThis.chrome;
+  const removed = [];
+  globalThis.chrome = {
+    storage: {
+      session: {
+        async set() { throw new Error('session storage unavailable'); },
+        async remove(key) { removed.push(key); },
+      },
+    },
+  };
+  t.after(() => { globalThis.chrome = originalChrome; });
+
+  await ensureArgon2();
+  await store.prepareNewVault('quick unlock persistence test', 'Session Failure');
+  assert.equal(await commitArgon2Session(900), false);
+  assert.deepEqual(removed, ['passdav:argon2-session']);
   store.clear();
 });
 

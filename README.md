@@ -67,6 +67,9 @@ src/
   background/service-worker.js   # message hub, vault fetch/decrypt, idle lock
   background/message-guards.js   # trusted-sender checks and bounded message inputs
   background/entry-message-handler.js # trusted entry/editor/recycle/history routes
+  background/unlock-controller.js # cached/remote unlock, Argon2, and read-only transitions
+  background/vault-write-controller.js # serialized writes, creation, credentials, and merge recovery
+  background/vault-cache-access.js # best-effort encrypted cache and backup access
   background/serialized-task-queue.js # ordered Vault mutations and timeout barriers
   background/vault-session-state.js # lock generation, write access, and idle state
   content/
