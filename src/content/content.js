@@ -1,6 +1,7 @@
 // PassDav content script — inject field icons, show matching entries, fill forms.
 // Field detection + fill mechanics adapted from KeePassXC-Browser (fields.js / fill.js).
 import { MSG } from '../lib/messages.js';
+import { sendRuntimeMessage as send } from '../lib/runtime-messaging.js';
 import { setLanguage, tr } from '../lib/i18n.js';
 import { getAllCombinations, getFormSubmitButton, isVisible, isSafeFormAction, getForm, combinationsFromCustomFields } from './fields.js';
 import { getCustomFields } from './custom-fields.js';
@@ -22,7 +23,7 @@ let activeCombo = null;
 let customFields = null;
 let customFieldsState = 'idle';
 const languageReady = send(MSG.GET_LANGUAGE)
-  .then((result) => setLanguage(result?.language))
+  .then((result) => setLanguage(result?.data?.language))
   .catch(() => setLanguage());
 
 void languageReady.then(() => scan()).then(markIntegrationReady);
@@ -633,19 +634,6 @@ function closePanel() {
 document.addEventListener('click', (e) => {
   if (panel && !panel.contains(e.target) && !e.target.closest('.passdav-icon-wrap')) closePanel();
 });
-
-function send(type, payload = {}) {
-  return new Promise((resolve) => {
-    try {
-      chrome.runtime.sendMessage({ type, ...payload }, (response) => {
-        const error = chrome.runtime.lastError;
-        resolve(response || { ok: false, error: error?.message || 'PassDav is unavailable.' });
-      });
-    } catch (error) {
-      resolve({ ok: false, error: error?.message || String(error) });
-    }
-  });
-}
 
 async function beginFillSession() {
   const res = await send(MSG.BEGIN_FILL, { url: location.href });

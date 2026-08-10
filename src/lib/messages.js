@@ -6,11 +6,12 @@ export const MSG = {
   // status / lifecycle
   GET_STATE: 'get-state', // -> { locked, configured, strategy, idleTimeoutSec }
   GET_LANGUAGE: 'get-language', // -> { language }
-  UNLOCK: 'unlock', // { password } -> { ok }
+  UNLOCK: 'unlock', // { password, localKeyFile?:base64 } -> { ok }
   QUICK_UNLOCK: 'quick-unlock', // reuse the trusted session-derived key; no password
   CREATE_VAULT: 'create-vault', // { password, passwordConfirmation, name } -> create + upload without overwrite
-  CHANGE_MASTER_PASSWORD: 'change-master-password', // { currentPassword, newPassword, passwordConfirmation } -> verify, backup, re-encrypt, upload, lock
+  CHANGE_MASTER_PASSWORD: 'change-master-password', // update password and/or add generated local key file; verify, backup, re-encrypt, upload, lock
   UNLOCK_PROGRESS: 'unlock-progress', // service worker -> popup, transient status; stage=local-ready reveals read-only cache
+  VAULT_WRITE_STATUS: 'vault-write-status', // SW -> editor: mutation accepted for background sync
   LOCK: 'lock', // -> { ok }
   OPEN_UNLOCK_UI: 'open-unlock-ui', // content field panel -> securely open the extension popup
 
@@ -45,9 +46,13 @@ export const MSG = {
   FILL_ENTRY: 'fill-entry', // { entryId, tabId } -> { ok, entry }
 
   // banner: save / update captured credentials back to the kdbx
-  SAVE_NEW_ENTRY: 'save-new-entry', // { username, password, url, groupId? } -> { ok }
-  UPDATE_ENTRY: 'update-entry', // { entryId, username, password, url } -> { ok }
+  SAVE_NEW_ENTRY: 'save-new-entry', // { pendingCredentialId, groupId? } -> { id }
+  UPDATE_ENTRY: 'update-entry', // { pendingCredentialId, entryId } -> { updated }
   GET_MATCHING_ENTRIES: 'matching-entries', // { url, username, password } -> summaries + alreadySaved
+  STAGE_CREDENTIAL_SAVE: 'stage-credential-save', // keep submitted credentials in SW memory across navigation
+  GET_PENDING_CREDENTIAL_SAVE: 'get-pending-credential-save', // same tab, non-secret banner data only
+  CLEAR_PENDING_CREDENTIAL_SAVE: 'clear-pending-credential-save', // explicit Ignore
+  REFRESH_CREDENTIAL_SAVE_BANNER: 'refresh-credential-save-banner', // SW -> content after navigation
 
   // custom login fields (per-site override of detection)
   GET_CUSTOM_FIELDS: 'get-custom-fields', // -> { ok, fields|null }

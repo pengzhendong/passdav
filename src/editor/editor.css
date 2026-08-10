@@ -211,7 +211,7 @@ button:disabled {
 }
 .secret-input-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px;
+  grid-template-columns: minmax(0, 1fr) 34px 34px;
   gap: 6px;
 }
 .password-input-row {
@@ -237,6 +237,16 @@ button:disabled {
 .secret-reveal:hover {
   color: var(--text);
   background: #fff;
+}
+.secret-clear {
+  color: #b91c1c;
+}
+.secret-clear:hover:not(:disabled),
+.secret-clear:focus-visible:not(:disabled) {
+  color: #991b1b;
+  background: #fef2f2;
+  border-color: #fecaca;
+  outline: none;
 }
 .secret-reveal svg {
   width: 16px;
@@ -264,10 +274,6 @@ button:disabled {
 #attribute-list {
   display: grid;
   gap: 7px;
-}
-#url-list {
-  display: grid;
-  gap: 6px;
 }
 #attachment-list {
   display: grid;

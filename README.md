@@ -1,5 +1,7 @@
 # PassDav
 
+PassDav is licensed under [GNU GPL v3.0 only](LICENSE). Portions of the browser integration are adapted from KeePassXC-Browser; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 A WebDAV-backed KeePass password manager for the browser. Your `.kdbx` vault lives on your own WebDAV server; PassDav fetches it, decrypts it in memory with [kdbxweb](https://github.com/keeweb/kdbxweb), and fills login forms inline.
 
 - **MV3** service worker + content script + popup + options page
@@ -22,6 +24,8 @@ A WebDAV-backed KeePass password manager for the browser. Your `.kdbx` vault liv
 - **Custom login fields** — per-site guided picker to override auto-detection (username → password → totp → submit)
 - **Site exceptions** — ported `kpxcSites` heuristics (Google/PayPal/Apple/eBay/Microsoft/Steam submit-button & TOTP overrides, etc.)
 - **Optional WebDAV keyfile** — fetches a `.key`/`.keyx` file into the service worker and combines it with the master password
+- **Local key files** — select a `.key`/`.keyx` file once under Security; PassDav stores only Chrome's revocable file handle in IndexedDB, reads the file only while unlocking, and never copies its bytes into extension storage
+- **Database key-file changes** — generate and download a KeePass v2 `.keyx`, add or replace the current database key file with ETag protection and an encrypted pre-change backup, then explicitly select the new file for subsequent unlocks
 - **Settings-only WebDAV credentials** + idle lock — choose browser-session-only storage (recommended) or persistent extension-profile storage; the KDBX master password is never persisted
 - **Encrypted local cache** — unlock sends `If-None-Match`; an unchanged remote Vault returns `304` and reuses the IndexedDB copy without downloading it again
 - **Local-first parallel unlock** — a validated encrypted cache becomes immediately available for viewing/filling while the remote ETag check continues; writes stay blocked until WebDAV confirms the cached version, without caching the master password or weakening the KDF
@@ -43,6 +47,8 @@ The end-to-end flow is implemented. The service worker keeps the decrypted vault
 ```bash
 npm install
 npm run dev      # crxjs HMR — load dist/ as unpacked in chrome://extensions
+npm run test:e2e # real Chromium: unlock, inject fields, and exercise serialized WebDAV writes
+npm run check    # unit tests + production build + Chromium E2E
 ```
 
 In Chrome: `chrome://extensions` → enable Developer mode → Load unpacked → select the `dist/` directory (crxjs writes there during dev).
@@ -51,13 +57,16 @@ First open Settings to configure the WebDAV URL, vault path, and WebDAV credenti
 
 PassDav automatically detects login fields on HTTP(S) pages and shows its icon without requiring a toolbar click. Detection code can inspect form structure and the page URL, and can capture a trusted form submission to offer saving changed credentials, but it never receives the Vault, master password, TOTP Seed, WebDAV credentials, or a complete credential list. Extension-local storage is restricted to trusted extension contexts. A user-selected fill is authorized with a short-lived token bound to that page and frame.
 
-To create a database, expand **Create a new database** in Settings. The Vault path must not already exist and Keyfile path must be empty. PassDav requires a master passphrase of at least 12 characters, confirms it twice, saves the connection settings, creates the encrypted KDBX, and uploads it. Safe creation and later conflict protection require a WebDAV server that correctly enforces `If-None-Match` and `If-Match`. Confirm that your WebDAV server supports both.
+To create a database, open the **Create database** tab in Settings. The Vault path must not already exist and Keyfile path must be empty. PassDav requires a master passphrase of at least 12 characters, confirms it twice, saves the connection settings, creates the encrypted KDBX, and uploads it. Safe creation and later conflict protection require a WebDAV server that correctly enforces `If-None-Match` and `If-Match`. Confirm that your WebDAV server supports both. A local key file can be generated and added afterward under **Security**.
 
 ## Layout
 
 ```
 src/
   background/service-worker.js   # message hub, vault fetch/decrypt, idle lock
+  background/message-guards.js   # trusted-sender checks and bounded message inputs
+  background/serialized-task-queue.js # ordered Vault mutations and timeout barriers
+  background/vault-session-state.js # lock generation, write access, and idle state
   content/
     fields.js                     # field detection (visibility/overlay/search/combinations/segmented-TOTP) — ported from kpxc
     sites.js                      # site exceptions + URL match + TOTP field recognition — ported from kpxc
@@ -67,12 +76,15 @@ src/
     custom-fields-banner.js       # guided field picker
   popup/                          # unlock + grouped entry list + copy/fill actions
   editor/                         # entry editing, TOTP/attributes, and read-only metadata
-  options/                        # WebDAV config + idle lock settings
+  options/                        # WebDAV config, security, backups, recycle bin, and health
   lib/
     webdav.js                    # conditional GET/PUT, HTTPS, Basic Auth, ETags
     vault-cache.js               # encrypted KDBX cache in IndexedDB
     kdbx-store.js                # kdbxweb decrypt + metadata index + entry query
     fill-session.js              # short-lived page/frame-bound fill tokens
+    runtime-messaging.js         # shared callback/error handling for extension messages
+    local-keyfile.js             # bounded local key-file encoding/decoding
+    local-keyfile-handle.js      # revocable FileSystemHandle persistence
     credentials.js               # WebDAV credential storage + idle timeout
     totp.js                      # HMAC-SHA1 + base32 TOTP
 manifest.config.js               # MV3 manifest (crxjs)
@@ -80,7 +92,12 @@ manifest.config.js               # MV3 manifest (crxjs)
 
 ## Remaining limitations
 
-1. A local-file keyfile chooser is not included; configure the keyfile's WebDAV path in Settings. New database creation is password-only; create keyfile-based databases in KeePassXC.
-2. The implementation is still a browser-side vault client. KeePassXC-Browser keeps the database in the desktop app and communicates through native messaging, which remains the stronger isolation model for high-risk environments.
+1. New database creation starts password-only. You can generate and add a local key file immediately afterward under Security, but this remains a separate, deliberately recoverable step.
+2. Remembered local key files rely on Chromium's File System Access API. PassDav stores only the browser-managed handle; Chrome may require permission again after a browser/profile policy change.
+3. The implementation is still a browser-side vault client. KeePassXC-Browser keeps the database in the desktop app and communicates through native messaging, which remains the stronger isolation model for high-risk environments.
 
-Run the automated checks with `npm test` and the production bundle check with `npm run build`.
+Run all automated tests and the production bundle validation with `npm run check`.
+
+## License
+
+Copyright © 2026 PassDav contributors. PassDav is free software licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`).

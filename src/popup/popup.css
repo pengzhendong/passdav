@@ -32,8 +32,8 @@ body {
   color-scheme: light;
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
-.standalone-unlock,
-.standalone-unlock body {
+.standalone-window,
+.standalone-window body {
   width: 100%;
   min-width: 0;
   max-width: none;
@@ -109,6 +109,184 @@ button {
   background: var(--accent-dark);
 }
 #unlock-submit:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 2px;
+}
+.keyfile-card {
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.keyfile-card:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px rgba(31, 136, 61, 0.08);
+}
+.keyfile-card-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.keyfile-select {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 14px;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 8px;
+  padding: 8px 7px 8px 8px;
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.keyfile-select:hover,
+.keyfile-select:focus-visible {
+  background: #f1f5f9;
+  outline: none;
+}
+.keyfile-card-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  color: var(--accent-dark);
+  background: var(--accent-soft);
+  border-radius: 7px;
+}
+.keyfile-card-icon svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.keyfile-card-copy {
+  min-width: 0;
+}
+.keyfile-card-copy strong,
+#local-keyfile-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.keyfile-card-copy strong {
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.25;
+}
+#local-keyfile-name {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.keyfile-chevron {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.keyfile-clear {
+  display: grid;
+  flex: 0 0 auto;
+  width: 27px;
+  height: 27px;
+  margin-right: 6px;
+  padding: 0;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+}
+.keyfile-clear svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+.keyfile-clear:hover,
+.keyfile-clear:focus-visible {
+  color: #b42318;
+  background: #fef2f2;
+  outline: none;
+}
+.keyfile-remember-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row;
+  gap: 10px;
+  min-height: 31px;
+  padding: 5px 8px 5px 10px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  font-size: 10px;
+  cursor: pointer;
+}
+.keyfile-remember-row[hidden] {
+  display: none;
+}
+.keyfile-remember-row > span:first-child {
+  color: var(--muted);
+  font-size: 10px;
+}
+.keyfile-remember-row:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.keyfile-switch {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.keyfile-switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+.keyfile-switch-track {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  background: #cbd5e1;
+  border-radius: 999px;
+  transition: background 120ms ease;
+}
+.keyfile-switch-track::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+  content: '';
+  transition: transform 120ms ease;
+}
+.keyfile-switch input:checked + .keyfile-switch-track {
+  background: var(--accent);
+}
+.keyfile-switch input:checked + .keyfile-switch-track::after {
+  transform: translateX(12px);
+}
+.keyfile-switch input:focus-visible + .keyfile-switch-track {
   outline: 2px solid var(--accent-border);
   outline-offset: 2px;
 }

@@ -16,6 +16,14 @@ import { filterEntriesForPopup, groupEntriesForPage, sortEntriesForPage } from '
 import { lockedViewModel, unlockInputModel } from '../src/lib/popup-state.js';
 import * as store from '../src/lib/kdbx-store.js';
 import { createFillSessionStore } from '../src/lib/fill-session.js';
+import { createPendingCredentialStore } from '../src/lib/pending-credentials.js';
+import {
+  assertLocalKeyFile,
+  decodeLocalKeyFileBase64,
+  MAX_LOCAL_KEYFILE_BYTES,
+  readLocalKeyFileBase64,
+} from '../src/lib/local-keyfile.js';
+import { calculateEditorWindowHeight } from '../src/lib/editor-window.js';
 import { estimatePasswordStrength, generatePassword } from '../src/lib/password-generator.js';
 import { addPasswordHistoryEntry, normalizePasswordHistory, PASSWORD_HISTORY_TTL_MS } from '../src/lib/password-history.js';
 import { assessPassword } from '../src/lib/password-health.js';
@@ -33,6 +41,23 @@ import { FIXTURES } from './fixtures.js';
 import * as credentials from '../src/lib/credentials.js';
 import { CREDENTIAL_STORAGE } from '../src/lib/messages.js';
 import { DEFAULT_LANGUAGE, normalizeLanguage, setLanguage, tr } from '../src/lib/i18n.js';
+import { generateKeePassKeyFile, keyFileNameFromVaultPath } from '../src/lib/keyfile-generator.js';
+import { readFileHandle, supportsPersistentFileHandles } from '../src/lib/local-keyfile-handle.js';
+import {
+  boundedLocalKeyFileBase64,
+  boundedString,
+  normalizeAdditionalUrls,
+  requireExtensionUi,
+  requirePageUrl,
+} from '../src/background/message-guards.js';
+import { createSerializedTaskQueue } from '../src/background/serialized-task-queue.js';
+import { createVaultSessionState } from '../src/background/vault-session-state.js';
+import {
+  createRuntimeMessenger,
+  sendRuntimeData,
+  sendRuntimeMessage,
+  STALE_WORKER_MESSAGE,
+} from '../src/lib/runtime-messaging.js';
 import { indexedDB as fakeIndexedDB } from 'fake-indexeddb';
 import * as kdbxweb from 'kdbxweb';
 import {
@@ -47,6 +72,123 @@ function readFixture(name) {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
+test('background message guards bind privileged calls to trusted extension pages', () => {
+  assert.equal(
+    requirePageUrl({ url: 'https://example.com/login?secret=1#fragment' }),
+    'https://example.com/login',
+  );
+  assert.throws(() => requirePageUrl({ url: 'chrome-extension://passdav/popup.html' }), /HTTP\(S\)/);
+  assert.doesNotThrow(() => requireExtensionUi(
+    { url: 'chrome-extension://trusted/src/popup/popup.html' },
+    'trusted',
+  ));
+  assert.throws(() => requireExtensionUi(
+    { url: 'chrome-extension://attacker/src/popup/popup.html' },
+    'trusted',
+  ), /PassDav UI/);
+  assert.throws(() => boundedString('x'.repeat(64 * 1024 + 1), 'value'), /too long/);
+  assert.equal(boundedLocalKeyFileBase64(''), '');
+  assert.deepEqual(normalizeAdditionalUrls([' https://example.com/login ', '']), [
+    'https://example.com/login',
+  ]);
+});
+
+test('serialized task queue preserves order, survives failures, and cancels timed-out work', async () => {
+  const queue = createSerializedTaskQueue();
+  const events = [];
+  let releaseFirst;
+  const first = queue.enqueue(async () => {
+    events.push('first:start');
+    await new Promise((resolveRelease) => { releaseFirst = resolveRelease; });
+    events.push('first:end');
+  });
+  const second = queue.enqueue(async () => {
+    events.push('second');
+    throw new Error('expected failure');
+  });
+  const timedOut = queue.enqueue(() => events.push('must-not-run'), {
+    timeoutMs: 5,
+    timeoutMessage: 'queue busy',
+  });
+  const afterTimeout = queue.enqueue(() => events.push('after-timeout'));
+  await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+  await assert.rejects(timedOut, /queue busy/);
+  assert.deepEqual(events, ['first:start']);
+  releaseFirst();
+  await first;
+  await assert.rejects(second, /expected failure/);
+  await afterTimeout;
+  await queue.enqueue(() => events.push('third'));
+  assert.deepEqual(events, ['first:start', 'first:end', 'second', 'after-timeout', 'third']);
+});
+
+test('runtime messaging has consistent errors and cannot be rerouted by payload data', async () => {
+  const sent = [];
+  const runtime = {
+    lastError: null,
+    sendMessage(message, callback) {
+      sent.push(message);
+      callback(message.type === 'unknown'
+        ? { ok: false, error: 'Unknown message: unknown' }
+        : { ok: true, data: { value: 42 } });
+    },
+  };
+  const result = await sendRuntimeMessage('expected', { type: 'attacker', extra: true }, { runtime });
+  assert.deepEqual(sent[0], { type: 'expected', extra: true });
+  assert.deepEqual(result, { ok: true, data: { value: 42 } });
+  assert.deepEqual(await sendRuntimeData('expected', {}, { runtime }), { value: 42 });
+
+  const trustedUiSend = createRuntimeMessenger({ runtime, staleWorkerMessage: STALE_WORKER_MESSAGE });
+  assert.deepEqual(await trustedUiSend('unknown'), { ok: false, error: STALE_WORKER_MESSAGE });
+  runtime.lastError = { message: 'The message port closed' };
+  assert.deepEqual(await sendRuntimeMessage('expected', {}, { runtime }), {
+    ok: false,
+    error: 'The message port closed',
+  });
+  await assert.rejects(
+    () => sendRuntimeData('missing', {}, { runtime: null }),
+    /No response from PassDav/,
+  );
+});
+
+test('Vault session state keeps operation cancellation and write access consistent', () => {
+  const session = createVaultSessionState({ idleTimeoutSec: 900 });
+  const first = session.beginOperation();
+  assert.equal(session.isCurrent(first), true);
+  assert.deepEqual(session.snapshot(true), {
+    readOnly: true,
+    readOnlyReason: '',
+    writeError: '',
+  });
+
+  session.setWritable();
+  assert.equal(session.canWrite(), true);
+  assert.deepEqual(session.snapshot(true), {
+    readOnly: false,
+    readOnlyReason: '',
+    writeError: '',
+  });
+  session.setReadOnly('WebDAV unavailable');
+  session.setWriteError('Previous sync failed');
+  assert.deepEqual(session.snapshot(true), {
+    readOnly: true,
+    readOnlyReason: 'WebDAV unavailable',
+    writeError: 'Previous sync failed',
+  });
+  assert.deepEqual(session.snapshot(false), {
+    readOnly: false,
+    readOnlyReason: '',
+    writeError: 'Previous sync failed',
+  });
+
+  session.setIdleTimeout(1200);
+  session.setIdleTimeout(-1);
+  assert.equal(session.getIdleTimeout(), 1200);
+  session.invalidateOperations();
+  assert.equal(session.isCurrent(first), false);
+  assert.throws(() => session.assertCurrent(first), /cancelled/);
+});
+
 test('interface language defaults to Chinese and preserves English as an option', () => {
   assert.equal(DEFAULT_LANGUAGE, 'zh-CN');
   assert.equal(normalizeLanguage('unknown'), 'zh-CN');
@@ -57,6 +199,55 @@ test('interface language defaults to Chinese and preserves English as an option'
   assert.equal(tr('Settings'), 'Settings');
   assert.equal(tr('entriesCount', { count: 3 }), '3 entries');
   setLanguage(DEFAULT_LANGUAGE);
+});
+
+test('pending credentials survive navigation in one tab and still require its token', () => {
+  let currentTime = 1_000;
+  let tokenNumber = 0;
+  const pending = createPendingCredentialStore({
+    ttlMs: 60_000,
+    now: () => currentTime,
+    tokenFactory: () => `token-${++tokenNumber}`,
+  });
+  const binding = { tabId: 7, frameId: 0, origin: 'https://example.com' };
+  const id = pending.issue(binding, {
+    username: 'alice',
+    password: 'correct horse battery staple',
+    url: 'https://example.com/login',
+  });
+
+  assert.equal(id, 'token-1');
+  assert.deepEqual(pending.peek(binding), {
+    id,
+    expiresAt: 61_000,
+    username: 'alice',
+    password: 'correct horse battery staple',
+    url: 'https://example.com/login',
+  });
+  assert.equal(pending.get('wrong-token', binding), null);
+  assert.equal(pending.get(id, { ...binding, tabId: 8 }), null);
+  assert.ok(pending.get(id, { ...binding, frameId: 1 }));
+  assert.ok(pending.get(id, { ...binding, origin: 'https://www.example.com' }));
+  assert.equal(pending.delete(id, { ...binding, tabId: 8 }), false);
+  assert.ok(pending.get(id, binding));
+
+  currentTime += 60_000;
+  assert.equal(pending.get(id, binding), null);
+});
+
+test('pending credentials can be explicitly discarded or cleared with their tab', () => {
+  const pending = createPendingCredentialStore({ tokenFactory: () => 'one-time-token' });
+  const binding = { tabId: 12, frameId: 0, origin: 'https://example.com' };
+
+  const firstId = pending.issue(binding, { username: 'alice', password: 'one', url: binding.origin });
+  assert.equal(pending.delete(firstId, binding), true);
+  assert.equal(pending.peek(binding), null);
+
+  pending.issue(binding, { username: 'alice', password: 'two', url: binding.origin });
+  pending.clearTab(99);
+  assert.ok(pending.peek(binding));
+  pending.clearTab(binding.tabId);
+  assert.equal(pending.peek(binding), null);
 });
 
 test('extension CSP permits packaged WebAssembly without permitting JavaScript eval', () => {
@@ -74,6 +265,7 @@ test('extension CSP permits packaged WebAssembly without permitting JavaScript e
   assert.equal(manifest.content_scripts[0].run_at, 'document_idle');
   assert.equal(manifest.content_scripts[0].all_frames, true);
   assert.equal(manifest.web_accessible_resources[0].use_dynamic_url, true);
+  assert.equal(manifest.action.default_popup, 'src/popup/popup.html');
 });
 
 test('field icons contain valid SVG colors and use bounded dynamic sizing', () => {
@@ -367,6 +559,53 @@ test('local-first unlock reuses cache only for confirmed or transient-safe cases
   assert.equal(canUseCacheAfterRemoteError(cached, false, { status: 503 }), true);
   assert.equal(canUseCacheAfterRemoteError(cached, false, { status: 401 }), false);
   assert.equal(canUseCacheAfterRemoteError(cached, true, { isNetworkError: true }), false);
+});
+
+test('local key files encode and decode exactly and reject malformed or oversized input', async () => {
+  const source = new Uint8Array(readFixture('demo.key'));
+  const encoded = Buffer.from(source).toString('base64');
+  const file = new Blob([source]);
+  assert.equal(assertLocalKeyFile(file), file);
+  assert.equal(await readLocalKeyFileBase64(file), encoded);
+  assert.deepEqual(new Uint8Array(decodeLocalKeyFileBase64(encoded)), source);
+  assert.throws(() => decodeLocalKeyFileBase64('===='), /could not be read/);
+  assert.equal(decodeLocalKeyFileBase64(''), null);
+  assert.throws(
+    () => decodeLocalKeyFileBase64('A'.repeat(Math.ceil(MAX_LOCAL_KEYFILE_BYTES / 3) * 4 + 8)),
+    /10 MB/,
+  );
+  assert.throws(() => assertLocalKeyFile(new Blob([])), /empty/);
+  assert.throws(
+    () => assertLocalKeyFile({ size: MAX_LOCAL_KEYFILE_BYTES + 1, arrayBuffer() {} }),
+    /10 MB/,
+  );
+});
+
+test('remembered key file handles require permission and expose no stored file bytes', async () => {
+  assert.equal(supportsPersistentFileHandles({ showOpenFilePicker() {}, indexedDB: {} }), true);
+  assert.equal(supportsPersistentFileHandles({ indexedDB: {} }), false);
+  let requested = 0;
+  const file = { name: 'vault.keyx', size: 128 };
+  const handle = {
+    kind: 'file',
+    name: file.name,
+    async queryPermission() { return 'prompt'; },
+    async requestPermission() { requested += 1; return 'granted'; },
+    async getFile() { return file; },
+  };
+  assert.deepEqual(await readFileHandle(handle), { file: null, permission: 'prompt' });
+  assert.deepEqual(await readFileHandle(handle, { requestPermission: true }), {
+    file,
+    permission: 'granted',
+  });
+  assert.equal(requested, 1);
+});
+
+test('entry editor height follows content with screen-aware minimum and maximum bounds', () => {
+  assert.equal(calculateEditorWindowHeight({ contentHeight: 300, availableHeight: 900 }), 420);
+  assert.equal(calculateEditorWindowHeight({ contentHeight: 540, frameHeight: 30, availableHeight: 900 }), 570);
+  assert.equal(calculateEditorWindowHeight({ contentHeight: 900, availableHeight: 900 }), 760);
+  assert.equal(calculateEditorWindowHeight({ contentHeight: 900, availableHeight: 650 }), 626);
 });
 
 test('KDBX store reads fields, supports keyfiles, and serializes ArrayBuffer', async () => {
@@ -679,6 +918,59 @@ test('master password change preserves the existing keyfile requirement', async 
   store.clear();
   await assert.rejects(() =>
     store.loadVault(changed.buffer.slice(0), 'demo', readFixture('demo.key')));
+});
+
+test('generated KeePass v2 key files add a second factor without changing the master password', async () => {
+  await ensureArgon2();
+  const password = 'keep this master passphrase';
+  const created = await store.prepareNewVault(password, 'Key File Addition');
+  store.activateVault(created);
+  const keyFile = await generateKeePassKeyFile();
+  assert.match(new TextDecoder().decode(keyFile), /<Version>2\.0<\/Version>/);
+  assert.equal(keyFileNameFromVaultPath('passwords/my vault.kdbx'), 'my-vault.keyx');
+
+  const changed = await store.prepareVaultCredentialChange(
+    created.buffer.slice(0),
+    password,
+    { newKeyFile: keyFile },
+  );
+  store.clear();
+  await assert.rejects(() => store.loadVault(changed.buffer.slice(0), password));
+  const keyFileCopy = keyFile.buffer.slice(keyFile.byteOffset, keyFile.byteOffset + keyFile.byteLength);
+  await store.loadVault(changed.buffer.slice(0), password, keyFileCopy);
+  assert.equal(store.isLoaded(), true);
+  store.clear();
+});
+
+test('locked Vault credentials can change when the current password and old key file are supplied', async () => {
+  await ensureArgon2();
+  const oldPassword = 'current locked vault passphrase';
+  const newPassword = 'replacement locked vault passphrase';
+  const created = await store.prepareNewVault(oldPassword, 'Locked Credential Change');
+  const keyFile = await generateKeePassKeyFile();
+  store.clear();
+
+  const keyed = await store.prepareVaultCredentialChange(
+    created.buffer.slice(0),
+    oldPassword,
+    { newKeyFile: keyFile },
+  );
+  store.clear();
+  const currentKeyFile = keyFile.buffer.slice(keyFile.byteOffset, keyFile.byteOffset + keyFile.byteLength);
+  const changed = await store.prepareVaultCredentialChange(
+    keyed.buffer.slice(0),
+    oldPassword,
+    { currentKeyFile, newPassword },
+  );
+  store.clear();
+
+  const oldKeyCopy = keyFile.buffer.slice(keyFile.byteOffset, keyFile.byteOffset + keyFile.byteLength);
+  await assert.rejects(() => store.loadVault(changed.buffer.slice(0), oldPassword, oldKeyCopy));
+  await assert.rejects(() => store.loadVault(changed.buffer.slice(0), newPassword));
+  const newKeyCopy = keyFile.buffer.slice(keyFile.byteOffset, keyFile.byteOffset + keyFile.byteLength);
+  await store.loadVault(changed.buffer.slice(0), newPassword, newKeyCopy);
+  assert.equal(store.isLoaded(), true);
+  store.clear();
 });
 
 test('embedded Argon2 unlocks both Argon2d and Argon2id KDBX 4 vaults', async () => {

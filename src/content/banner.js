@@ -5,16 +5,28 @@
 // & password, and shows a banner offering New / Update / Ignore. New/Update write
 // back to the kdbx via the SW (If-Match guarded), instead of kpxc's native-messaging.
 import { MSG } from '../lib/messages.js';
-import { tr } from '../lib/i18n.js';
+import { setLanguage, tr } from '../lib/i18n.js';
+import { sendRuntimeData as send } from '../lib/runtime-messaging.js';
 import { getAllCombinations, getFormSubmitButton } from './fields.js';
 
 let bannerEl = null;
-let captured = null; // { username, password, url, list, groups, groupId, selectedId }
+let bannerExpiryTimer = null;
+let captured = null; // { pendingCredentialId, expiresAt, username, url, list, groups, groupId, selectedId }
 let lastSubmitAt = 0;
 
 init();
 
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === MSG.REFRESH_CREDENTIAL_SAVE_BANNER && window === window.top) {
+    void restorePendingBanner();
+  }
+});
+
 function init() {
+  // Only the top document restores a draft after navigation. Login forms in
+  // child frames can still stage one, without duplicating banners in every
+  // frame of the destination page.
+  if (window === window.top) void restorePendingBanner();
   // attach to existing forms on load
   for (const form of document.forms) attachToForm(form);
   // catch dynamically added forms
@@ -66,37 +78,49 @@ async function onSubmit(e, form) {
 
   const url = location.origin;
 
-  // fetch matching entries to decide New vs Update
-  let list = [];
-  let alreadySaved = false;
-  let groups = [];
   try {
-    const res = await send(MSG.GET_MATCHING_ENTRIES, {
+    const result = await send(MSG.STAGE_CREDENTIAL_SAVE, {
       url,
       username,
       password,
     });
-    list = res?.entries || [];
-    alreadySaved = res?.alreadySaved === true;
-    const groupRes = await send(MSG.GET_GROUPS, { url });
-    groups = groupRes?.groups || [];
+    if (!result?.pending) return;
+    captured = captureFromPending(result.pending);
+    showBanner(captured);
   } catch {
-    list = [];
+    // A navigation may destroy this document before the reply arrives. The
+    // staged credential remains in the service worker for the next page.
   }
+}
 
-  // already saved? skip silently
-  if (alreadySaved) return;
+async function restorePendingBanner() {
+  try {
+    const [language, result] = await Promise.all([
+      send(MSG.GET_LANGUAGE),
+      send(MSG.GET_PENDING_CREDENTIAL_SAVE, { url: location.href }),
+    ]);
+    setLanguage(language?.language);
+    if (!result?.pending) return;
+    captured = captureFromPending(result.pending);
+    showBanner(captured);
+  } catch {
+    // No pending credential, a locked Vault, or an expired in-memory draft.
+  }
+}
 
-  captured = {
-    username,
-    password,
-    url,
+function captureFromPending(pending) {
+  const list = pending.entries || [];
+  const groups = pending.groups || [];
+  return {
+    pendingCredentialId: pending.id,
+    expiresAt: pending.expiresAt,
+    username: pending.username || '',
+    url: pending.url || location.origin,
     list,
     groups,
     groupId: groups[0]?.id || '',
     selectedId: list[0]?.id || '',
   };
-  showBanner(captured);
 }
 
 function showBanner(c) {
@@ -112,7 +136,9 @@ function showBanner(c) {
     <span class="passdav-banner-user"></span>
     <div class="passdav-banner-buttons"></div>`;
 
-  banner.querySelector('.passdav-banner-text').textContent = tr('saveCredentialsPrompt', { host: location.hostname });
+  banner.querySelector('.passdav-banner-text').textContent = tr('saveCredentialsPrompt', {
+    host: hostnameFromUrl(c.url),
+  });
   banner.querySelector('.passdav-banner-user').textContent = c.username || tr('noUsername');
 
   const buttons = banner.querySelector('.passdav-banner-buttons');
@@ -155,21 +181,25 @@ function showBanner(c) {
   if (c.list.length === 0) {
     updateBtn.disabled = true;
   }
-  const ignoreBtn = mkBtn('Ignore', 'secondary', destroyBanner);
+  const ignoreBtn = mkBtn('Ignore', 'secondary', () => discardPending(c));
   buttons.append(newBtn, updateBtn, ignoreBtn);
 
   wrap.append(banner);
   document.body.append(wrap);
   bannerEl = wrap;
+  const remainingMs = Number(c.expiresAt) - Date.now();
+  if (Number.isFinite(remainingMs)) {
+    bannerExpiryTimer = setTimeout(() => {
+      if (captured?.pendingCredentialId === c.pendingCredentialId) destroyBanner();
+    }, Math.max(0, remainingMs));
+  }
 }
 
 async function saveNew(c, button) {
   const restoreControls = setBannerBusy(button, 'Saving…');
   try {
     await send(MSG.SAVE_NEW_ENTRY, {
-      username: c.username,
-      password: c.password,
-      url: c.url,
+      pendingCredentialId: c.pendingCredentialId,
       groupId: c.groupId,
     });
     toast('Credentials saved');
@@ -187,15 +217,32 @@ async function updateExisting(c, button) {
   try {
     await send(MSG.UPDATE_ENTRY, {
       entryId: target.id,
-      username: c.username,
-      password: c.password,
-      url: c.url,
+      pendingCredentialId: c.pendingCredentialId,
     });
     toast('Credentials updated');
     destroyBanner();
   } catch (e) {
     toast(tr('updateFailed', { message: e.message }), true);
     restoreControls();
+  }
+}
+
+async function discardPending(c) {
+  destroyBanner();
+  try {
+    await send(MSG.CLEAR_PENDING_CREDENTIAL_SAVE, {
+      pendingCredentialId: c.pendingCredentialId,
+    });
+  } catch {
+    // The 60-second in-memory expiry remains the fallback cleanup.
+  }
+}
+
+function hostnameFromUrl(value) {
+  try {
+    return new URL(value).hostname;
+  } catch {
+    return location.hostname;
   }
 }
 
@@ -226,6 +273,10 @@ function mkBtn(label, color, onClick) {
 }
 
 function destroyBanner() {
+  if (bannerExpiryTimer) {
+    clearTimeout(bannerExpiryTimer);
+    bannerExpiryTimer = null;
+  }
   if (bannerEl) {
     bannerEl.remove();
     bannerEl = null;
@@ -238,19 +289,4 @@ function toast(text, isError = false) {
   t.textContent = tr(text);
   document.body.append(t);
   setTimeout(() => t.remove(), 3000);
-}
-
-function send(type, payload = {}) {
-  return new Promise((resolve, reject) => {
-    try {
-      chrome.runtime.sendMessage({ type, ...payload }, (res) => {
-        const error = chrome.runtime.lastError;
-        if (error) reject(new Error(error.message));
-        else if (res?.ok) resolve(res.data);
-        else reject(new Error(res?.error || 'PassDav is unavailable.'));
-      });
-    } catch (error) {
-      reject(error);
-    }
-  });
 }

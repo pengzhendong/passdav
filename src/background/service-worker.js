@@ -17,6 +17,8 @@ import {
 } from '../lib/argon2-inject.js';
 import { canonicalPageUrl } from '../lib/url-match.js';
 import { createFillSessionStore } from '../lib/fill-session.js';
+import { createPendingCredentialStore } from '../lib/pending-credentials.js';
+import { decodeLocalKeyFileBase64 } from '../lib/local-keyfile.js';
 import {
   clearCachedVault,
   getCachedVault,
@@ -27,27 +29,37 @@ import {
 import { canUseCacheAfterRemoteError, remoteResultUsesCache } from '../lib/unlock-policy.js';
 import { parseTotpSeed } from '../lib/totp.js';
 import { getLanguage, tr } from '../lib/i18n.js';
+import {
+  boundedAttachmentData,
+  boundedLocalKeyFileBase64,
+  boundedString,
+  normalizeAdditionalAttributes,
+  normalizeAdditionalUrls,
+  normalizeCustomFields,
+  requireExtensionUi as requireTrustedExtensionUi,
+  requirePageOrigin,
+  requirePageUrl,
+} from './message-guards.js';
+import { createSerializedTaskQueue } from './serialized-task-queue.js';
+import { createVaultSessionState } from './vault-session-state.js';
 import contentStyles from '../content/content.css?inline';
 
 const contentScriptFile = 'passdav-content.js';
 
-let persistQueue = Promise.resolve();
-let remoteWriteEnabled = false;
-let readOnlyReason = '';
-let activeIdleTimeoutSec = 900;
-let sessionGeneration = 0;
+const persistQueue = createSerializedTaskQueue();
+const vaultSession = createVaultSessionState();
 const fillSessions = createFillSessionStore();
 const manualFillSessions = createFillSessionStore({ ttlMs: 10 * 1000 });
+const pendingCredentialSaves = createPendingCredentialStore();
 const integratedTabs = new Set();
 const CUSTOM_FIELDS_KEY = 'passdav:custom-fields';
 
 // On idle timeout, wipe the decrypted vault from memory.
 cred.onIdleLock(async () => {
-  sessionGeneration += 1;
+  vaultSession.invalidateOperations();
   store.clear();
   clearFillCapabilities();
-  remoteWriteEnabled = false;
-  readOnlyReason = '';
+  vaultSession.setReadOnly();
   await clearArgon2Session();
 });
 
@@ -60,7 +72,7 @@ chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch((
 
 chrome.runtime.onInstalled.addListener(() => {
   cred.getConfig().then(async (cfg) => {
-    activeIdleTimeoutSec = cfg.idleTimeoutSec;
+    vaultSession.setIdleTimeout(cfg.idleTimeoutSec);
     if (cfg.url) await markActivity(); // start the idle alarm via config presence
   }).catch(() => {});
 });
@@ -72,11 +84,17 @@ chrome.alarms.onAlarm.addListener((a) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'complete' && pendingCredentialSaves.peek({ tabId })) {
+    void notifyPendingCredentialBanner(tabId);
+  }
   if (changeInfo.status === 'complete' && integratedTabs.has(tabId)) {
     void ensurePageIntegration(tabId).catch(() => integratedTabs.delete(tabId));
   }
 });
-chrome.tabs.onRemoved.addListener((tabId) => integratedTabs.delete(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  integratedTabs.delete(tabId);
+  pendingCredentialSaves.clearTab(tabId);
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // All handlers are async; return true to keep the channel open.
@@ -96,7 +114,8 @@ async function handle(msg, sender) {
     case MSG.GET_STATE: {
       requireExtensionUi(sender);
       const cfg = await cred.getConfig();
-      activeIdleTimeoutSec = cfg.idleTimeoutSec;
+      vaultSession.setIdleTimeout(cfg.idleTimeoutSec);
+      const sessionState = vaultSession.snapshot(store.isLoaded());
       return {
         locked: !store.isLoaded(),
         configured: Boolean(cfg.url && cfg.kdbxPath),
@@ -109,14 +128,20 @@ async function handle(msg, sender) {
         hasWebdavAuth: await cred.hasWebdavAuth(),
         hasWebdavPermission: await hasWebdavPermission(cfg),
         quickUnlockAvailable: await hasArgon2Session(),
-        readOnly: store.isLoaded() && !remoteWriteEnabled,
-        readOnlyReason: store.isLoaded() && !remoteWriteEnabled ? tr(readOnlyReason) : '',
+        readOnly: sessionState.readOnly,
+        readOnlyReason: tr(sessionState.readOnlyReason),
+        writeError: tr(sessionState.writeError),
       };
     }
 
     case MSG.UNLOCK_PROGRESS:
       // Progress messages are sent by the service worker to the popup. Ignore
       // one if it is routed back here by the extension runtime.
+      return { ignored: true };
+
+    case MSG.VAULT_WRITE_STATUS:
+      // Status broadcasts are intended for extension pages. Ignore one if the
+      // extension runtime routes it back to the service worker.
       return { ignored: true };
 
     case MSG.ENSURE_PAGE_INTEGRATION: {
@@ -131,27 +156,17 @@ async function handle(msg, sender) {
       requirePageUrl(sender);
       const windowId = sender?.tab?.windowId;
       try {
-        await chrome.action.openPopup(Number.isInteger(windowId) ? { windowId } : undefined);
+        await chrome.action.openPopup(
+          Number.isInteger(windowId) ? { windowId } : undefined,
+        );
         return { opened: true, mode: 'action-popup' };
       } catch {
-        // Chrome made action.openPopup generally available in 127. Keep a
-        // secure extension-page fallback for older Chromium installations.
-        const currentWindow = Number.isInteger(windowId)
-          ? await chrome.windows.get(windowId).catch(() => null)
-          : null;
-        const width = 320;
-        await chrome.windows.create({
+        // Older Chromium builds cannot open an action popup programmatically.
+        // Use a tab rather than changing the toolbar popup into a window.
+        await chrome.tabs.create({
           url: chrome.runtime.getURL('src/popup/popup.html?standalone=unlock'),
-          type: 'popup',
-          focused: true,
-          width,
-          height: 240,
-          left: Number.isFinite(currentWindow?.left) && Number.isFinite(currentWindow?.width)
-            ? Math.max(0, currentWindow.left + currentWindow.width - width - 24)
-            : undefined,
-          top: Number.isFinite(currentWindow?.top) ? Math.max(0, currentWindow.top + 72) : undefined,
         });
-        return { opened: true, mode: 'window' };
+        return { opened: true, mode: 'tab' };
       }
     }
 
@@ -159,29 +174,31 @@ async function handle(msg, sender) {
     case MSG.QUICK_UNLOCK: {
       requireExtensionUi(sender);
       const quickUnlockRequested = msg.type === MSG.QUICK_UNLOCK;
-      const unlockGeneration = ++sessionGeneration;
+      const unlockGeneration = vaultSession.beginOperation();
       const unlockStartedAt = performance.now();
       consumeArgon2Timings();
       // Do not fetch a new session while a previous write is still in flight.
       // Otherwise the old PUT could finish after the new vault was loaded and
       // attach its ETag to the wrong in-memory session.
       notifyUnlockProgress('Waiting for the previous Vault write to finish…');
-      await withTimeout(
-        persistQueue,
-        60 * 1000,
-        'A previous vault write is still in progress. Try again after it finishes.',
-      );
+      await persistQueue.wait({
+        timeoutMs: 60 * 1000,
+        timeoutMessage: 'A previous vault write is still in progress. Try again after it finishes.',
+      });
       assertCurrentUnlock(unlockGeneration);
       // Start every unlock from a clean, locked state. A failed password
       // attempt must not leave an older decrypted vault available.
       await cred.stopIdleTimer();
       store.clear();
       clearFillCapabilities();
-      remoteWriteEnabled = false;
-      readOnlyReason = '';
+      vaultSession.setReadOnly();
       discardPendingArgon2Session();
       // { password, webdavUser?, webdavPass? }
       const password = quickUnlockRequested ? '' : boundedString(msg.password, 'KDBX password');
+      const localKeyFileBase64 = quickUnlockRequested
+        ? ''
+        : boundedLocalKeyFileBase64(msg.localKeyFile);
+      const hasLocalKeyFile = Boolean(localKeyFileBase64);
       if (msg.webdavUser !== undefined || msg.webdavPass !== undefined) {
         const user = boundedString(msg.webdavUser, 'WebDAV user');
         const pass = boundedString(msg.webdavPass, 'WebDAV password');
@@ -189,12 +206,14 @@ async function handle(msg, sender) {
         await cred.saveCredential({ user, pass });
       }
       const cfg = await cred.getConfig();
-      activeIdleTimeoutSec = cfg.idleTimeoutSec;
+      vaultSession.setIdleTimeout(cfg.idleTimeoutSec);
       const auth = await cred.getWebdavAuth();
       if (!auth) throw new Error('No WebDAV credentials. Configure in Options.');
       const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);
       const cached = await safeGetCachedVault(fullUrl);
-      notifyUnlockProgress(cached && !cfg.keyfilePath
+      const needsRemoteKeyFile = Boolean(cfg.keyfilePath && !hasLocalKeyFile && !quickUnlockRequested);
+      const canPrepareCachedVault = Boolean(cached && !needsRemoteKeyFile);
+      notifyUnlockProgress(canPrepareCachedVault
         ? 'Syncing and unlocking the Vault…'
         : 'Downloading and unlocking the Vault…');
 
@@ -202,7 +221,7 @@ async function handle(msg, sender) {
       // Settled wrappers prevent a fast network rejection from becoming an
       // unhandled promise while the CPU-bound cache decryption is running.
       const vaultRequest = settle(fetchKdbx(fullUrl, auth, cached?.etag || null));
-      const keyfileRequest = cfg.keyfilePath && !quickUnlockRequested
+      const keyfileRequest = needsRemoteKeyFile
         ? settle(fetchKdbx(joinUrl(cfg.url, cfg.keyfilePath), auth))
         : null;
       let cachedKdf = null;
@@ -210,7 +229,7 @@ async function handle(msg, sender) {
       let cachedOutcome = null;
       let cacheActivated = false;
       let localReadyMs = null;
-      if (cached && !cfg.keyfilePath) {
+      if (canPrepareCachedVault) {
         assertKdbxFile(cached.buffer, cfg.kdbxPath);
         cachedKdf = store.inspectVaultKdf(cached.buffer);
         assertBrowserSafeKdf(cachedKdf);
@@ -218,7 +237,11 @@ async function handle(msg, sender) {
         await ensureArgon2();
         await yieldToEventLoop();
         cachedPreparation = settle(runArgon2Operation(
-          () => store.prepareVault(cached.buffer, password),
+          () => store.prepareVault(
+            cached.buffer,
+            password,
+            hasLocalKeyFile ? decodeLocalKeyFileBase64(localKeyFileBase64) : null,
+          ),
           { sessionUnlock: quickUnlockRequested },
         ));
 
@@ -231,8 +254,7 @@ async function handle(msg, sender) {
           store.activateVault(cachedOutcome.value);
           store.setEtag(cached.etag);
           clearFillCapabilities();
-          remoteWriteEnabled = false;
-          readOnlyReason = 'Checking WebDAV for a newer Vault. Viewing and filling are available; saving is temporarily disabled.';
+          vaultSession.setReadOnly('Checking WebDAV for a newer Vault. Viewing and filling are available; saving is temporarily disabled.');
           await markActivity();
           localReadyMs = Math.round(performance.now() - unlockStartedAt);
           cacheActivated = true;
@@ -268,7 +290,7 @@ async function handle(msg, sender) {
         online = true;
       } else {
         const error = vaultOutcome.error;
-        const canUseCache = canUseCacheAfterRemoteError(cached, Boolean(cfg.keyfilePath), error);
+        const canUseCache = canUseCacheAfterRemoteError(cached, needsRemoteKeyFile, error);
         if (!canUseCache) {
           discardPendingArgon2Session();
           if (cacheActivated) await cred.lock();
@@ -277,13 +299,13 @@ async function handle(msg, sender) {
         buffer = cached.buffer;
         etag = cached.etag;
         usePreparedCache = true;
-        readOnlyReason = 'WebDAV is unavailable. The encrypted cache is open read-only.';
+        vaultSession.setReadOnly('WebDAV is unavailable. The encrypted cache is open read-only.');
         notifyUnlockProgress(tr('offlineCacheProgress', { size: formatBytes(buffer.byteLength) }));
       }
 
       let prepared;
       try {
-        if (usePreparedCache) {
+        if (usePreparedCache && cachedPreparation) {
           const outcome = cachedOutcome || await cachedPreparation;
           if (outcome.error) throw outcome.error;
           prepared = outcome.value;
@@ -302,7 +324,9 @@ async function handle(msg, sender) {
           assertBrowserSafeKdf(kdf);
           notifyUnlockProgress('The Vault changed; unlocking the new version…');
           let keyFile = null;
-          if (keyfileRequest) {
+          if (hasLocalKeyFile) {
+            keyFile = decodeLocalKeyFileBase64(localKeyFileBase64);
+          } else if (keyfileRequest) {
             const keyfileOutcome = await keyfileRequest;
             if (keyfileOutcome.error) throw keyfileOutcome.error;
             keyFile = keyfileOutcome.value.buffer;
@@ -325,12 +349,12 @@ async function handle(msg, sender) {
         }
       } catch (error) {
         discardPendingArgon2Session();
-        if (cacheActivated && unlockGeneration === sessionGeneration) await cred.lock();
+        if (cacheActivated && vaultSession.isCurrent(unlockGeneration)) await cred.lock();
         const detail = error?.message || String(error);
         if (error?.code === 'InvalidKey') {
           throw new Error(
             `Unable to unlock KDBX: ${detail}. ` +
-            `Check the master password${cfg.keyfilePath ? ' and keyfile' : ''}.`,
+            `Check the master password${cfg.keyfilePath || hasLocalKeyFile ? ' and key file' : ''}.`,
           );
         }
         // Runtime, file-format and WebAssembly errors are not password errors;
@@ -340,7 +364,7 @@ async function handle(msg, sender) {
       const quickUnlock = consumeArgon2SessionHit();
       assertCurrentUnlock(unlockGeneration);
       await commitArgon2Session(cfg.idleTimeoutSec);
-      if (unlockGeneration !== sessionGeneration) {
+      if (!vaultSession.isCurrent(unlockGeneration)) {
         // Explicit lock may race the small session-storage write. Remove any
         // derived key this cancelled unlock could have committed.
         await clearArgon2Session();
@@ -350,18 +374,19 @@ async function handle(msg, sender) {
       // Cache only a vault that has successfully decrypted. A corrupt remote
       // file with a valid KDBX signature must not replace a known-good cache.
       if (downloaded) await safeSaveCachedVault(fullUrl, buffer, etag);
-      remoteWriteEnabled = online && Boolean(etag);
-      if (remoteWriteEnabled) {
-        readOnlyReason = '';
+      if (online && etag) {
+        vaultSession.setWritable();
       } else if (online && !etag) {
-        readOnlyReason = 'The WebDAV server did not provide an ETag, so this session is read-only to prevent unsafe overwrites.';
+        vaultSession.setReadOnly('The WebDAV server did not provide an ETag, so this session is read-only to prevent unsafe overwrites.');
         notifyUnlockProgress('WebDAV returned no ETag; this session is read-only to prevent unsafe overwrites.');
       }
       clearFillCapabilities();
       await markActivity();
+      vaultSession.clearWriteError();
+      void setVaultWriteIndicator('idle');
       let urlNormalization = { entries: 0, revisions: 0, urls: 0 };
       const pendingUrlNormalization = store.previewUrlOriginNormalization();
-      if (remoteWriteEnabled && pendingUrlNormalization.entries > 0) {
+      if (vaultSession.canWrite() && pendingUrlNormalization.entries > 0) {
         notifyUnlockProgress('Normalizing Vault URLs…');
         urlNormalization = await queueVaultWrite(() => store.normalizeAllEntryUrlsToOrigins());
       }
@@ -369,7 +394,7 @@ async function handle(msg, sender) {
       const argon2 = consumeArgon2Timings();
       return {
         unlocked: true,
-        readOnly: !remoteWriteEnabled,
+        readOnly: !vaultSession.canWrite(),
         quickUnlock,
         urlNormalization,
         timings: {
@@ -385,12 +410,11 @@ async function handle(msg, sender) {
 
     case MSG.LOCK: {
       requireExtensionUi(sender);
-      await persistQueue;
+      await persistQueue.wait();
       await cred.lock();
       store.clear();
       clearFillCapabilities();
-      remoteWriteEnabled = false;
-      readOnlyReason = '';
+      vaultSession.setReadOnly();
       return { locked: true };
     }
 
@@ -464,17 +488,25 @@ async function handle(msg, sender) {
       if (totp && !parseTotpSeed(totp)) {
         throw new Error('Invalid TOTP secret. Paste a Base32 secret or an otpauth:// URI.');
       }
-      const id = await queueVaultWrite(() => store.addEntry({
-        title,
-        username,
-        password,
-        url,
-        additionalUrls,
-        notes,
-        groupId,
-        totp,
-        attributes,
-      }));
+      const writeRequestId = msg.writeRequestId === undefined
+        ? ''
+        : boundedString(msg.writeRequestId, 'write request id');
+      const id = await queueVaultWrite(
+        () => store.addEntry({
+          title,
+          username,
+          password,
+          url,
+          additionalUrls,
+          notes,
+          groupId,
+          totp,
+          attributes,
+        }),
+        {
+          onMutated: (entryId) => notifyVaultWriteStatus(writeRequestId, 'accepted', { entryId }),
+        },
+      );
       return { created: true, entryId: id };
     }
 
@@ -690,6 +722,38 @@ async function handle(msg, sender) {
     }
 
     // --- banner: save / update captured credentials back to the kdbx ---
+    case MSG.STAGE_CREDENTIAL_SAVE: {
+      if (!store.isLoaded()) throw new Error('Vault is locked');
+      const pageUrl = requirePageUrl(sender, msg.url);
+      const username = boundedString(msg.username, 'username');
+      const password = boundedString(msg.password, 'password');
+      const binding = pendingCredentialBinding(sender);
+      const id = pendingCredentialSaves.issue(binding, { username, password, url: pageUrl });
+      const pending = pendingCredentialSaves.get(id, binding);
+      // If navigation wins the race against the reply, notify whichever
+      // document is present shortly after the submit event. tabs.onUpdated
+      // provides a second notification when the destination finishes loading.
+      setTimeout(() => {
+        if (pendingCredentialSaves.peek(binding)) void notifyPendingCredentialBanner(binding.tabId);
+      }, 250);
+      return pendingCredentialBannerData(pending, binding);
+    }
+
+    case MSG.GET_PENDING_CREDENTIAL_SAVE: {
+      requirePageUrl(sender);
+      const binding = pendingCredentialBinding(sender);
+      const pending = pendingCredentialSaves.peek(binding);
+      if (!pending || !store.isLoaded()) return { pending: null };
+      return pendingCredentialBannerData(pending, binding);
+    }
+
+    case MSG.CLEAR_PENDING_CREDENTIAL_SAVE: {
+      requirePageUrl(sender);
+      const binding = pendingCredentialBinding(sender);
+      const id = boundedString(msg.pendingCredentialId, 'pending credential id');
+      return { cleared: pendingCredentialSaves.delete(id, binding) };
+    }
+
     case MSG.GET_MATCHING_ENTRIES: {
       // used by the banner to decide "New" vs "Update"
       if (!store.isLoaded()) throw new Error('Vault is locked');
@@ -703,24 +767,28 @@ async function handle(msg, sender) {
     }
 
     case MSG.SAVE_NEW_ENTRY: {
-      const pageUrl = requirePageUrl(sender, msg.url);
-      const username = boundedString(msg.username, 'username');
-      const password = boundedString(msg.password, 'password');
+      const pending = resolvePendingCredential(sender, msg.pendingCredentialId);
+      const pageUrl = pending?.url || requirePageUrl(sender, msg.url);
+      const username = pending?.username ?? boundedString(msg.username, 'username');
+      const password = pending?.password ?? boundedString(msg.password, 'password');
       const groupId = msg.groupId === undefined ? '' : boundedString(msg.groupId, 'group id');
       const id = await queueVaultWrite(() =>
         store.addEntry({ username, password, url: pageUrl, groupId }));
+      if (pending) pendingCredentialSaves.delete(pending.id, pending.binding);
       return { id };
     }
 
     case MSG.UPDATE_ENTRY: {
-      const pageUrl = requirePageUrl(sender, msg.url);
+      const pending = resolvePendingCredential(sender, msg.pendingCredentialId);
+      const pageUrl = pending?.url || requirePageUrl(sender, msg.url);
       const entryId = boundedString(msg.entryId, 'entry id');
-      const username = boundedString(msg.username, 'username');
-      const password = boundedString(msg.password, 'password');
+      const username = pending?.username ?? boundedString(msg.username, 'username');
+      const password = pending?.password ?? boundedString(msg.password, 'password');
       await queueVaultWrite(async () => {
         if (!store.entryMatchesUrl(entryId, pageUrl)) throw new Error('Entry does not match this page');
         await store.updateEntry(entryId, { username, password, url: pageUrl });
       });
+      if (pending) pendingCredentialSaves.delete(pending.id, pending.binding);
       return { updated: true };
     }
 
@@ -760,21 +828,19 @@ async function handle(msg, sender) {
       const vaultChanged = joinUrl(previous.url, previous.kdbxPath)
         !== joinUrl(msg.config?.url, msg.config?.kdbxPath);
       if (vaultChanged) {
-        await withTimeout(
-          persistQueue,
-          60 * 1000,
-          'A Vault write is still in progress. Save settings again after it finishes.',
-        );
+        await persistQueue.wait({
+          timeoutMs: 60 * 1000,
+          timeoutMessage: 'A Vault write is still in progress. Save settings again after it finishes.',
+        });
       }
       await cred.saveConfig(msg.config);
-      activeIdleTimeoutSec = (await cred.getConfig()).idleTimeoutSec;
+      vaultSession.setIdleTimeout((await cred.getConfig()).idleTimeoutSec);
       if (vaultChanged) {
         await safeClearCachedVault();
         await cred.lock();
         store.clear();
         clearFillCapabilities();
-        remoteWriteEnabled = false;
-        readOnlyReason = '';
+        vaultSession.setReadOnly();
       } else if (store.isLoaded()) {
         await markActivity();
       }
@@ -882,76 +948,8 @@ function assertKdbxFile(buffer, path) {
   }
 }
 
-function requirePageUrl(sender, fallback) {
-  const pageUrl = canonicalPageUrl(sender?.url)
-    || canonicalPageUrl(sender?.tab?.url)
-    || canonicalPageUrl(fallback);
-  if (!pageUrl) throw new Error('Request must originate from an HTTP(S) page');
-  return pageUrl;
-}
-
-function requirePageOrigin(sender) {
-  return new URL(requirePageUrl(sender)).origin;
-}
-
 function requireExtensionUi(sender) {
-  const expectedPrefix = `chrome-extension://${chrome.runtime.id}/`;
-  if (typeof sender?.url !== 'string' || !sender.url.startsWith(expectedPrefix)) {
-    throw new Error('This operation is available only from the PassDav UI');
-  }
-}
-
-function boundedString(value, label) {
-  if (typeof value !== 'string') throw new Error(`${label} must be text`);
-  if (value.length > 64 * 1024) throw new Error(`${label} is too long`);
-  return value;
-}
-
-function boundedAttachmentData(value, label) {
-  if (typeof value !== 'string') throw new Error(`${label} must be text`);
-  if (value.length > 7 * 1024 * 1024) throw new Error(`${label} is too large`);
-  return value;
-}
-
-function normalizeAdditionalAttributes(value) {
-  if (!Array.isArray(value)) throw new Error('Additional attributes must be a list');
-  if (value.length > 100) throw new Error('Too many additional attributes');
-  return value.map((attribute, index) => {
-    const name = boundedString(attribute?.name, `attribute ${index + 1} name`).trim();
-    const attributeValue = boundedString(attribute?.value, `${name || `attribute ${index + 1}`} value`);
-    return { name, value: attributeValue, protected: attribute?.protected === true };
-  });
-}
-
-function normalizeAdditionalUrls(value) {
-  if (!Array.isArray(value)) throw new Error('Additional URLs must be a list');
-  if (value.length > 32) throw new Error('Too many additional URLs');
-  return value.map((url, index) => {
-    const result = boundedString(url, `additional URL ${index + 1}`).trim();
-    if (result.length > 8192) throw new Error(`Additional URL ${index + 1} is too long`);
-    return result;
-  }).filter(Boolean);
-}
-
-function normalizeCustomFields(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('Custom fields must be an object');
-  }
-  const selector = (field) => {
-    if (field === null || field === undefined || field === '') return null;
-    const result = boundedString(field, 'custom field selector').trim();
-    if (result.length > 4096) throw new Error('Custom field selector is too long');
-    return result || null;
-  };
-  const stringFields = Array.isArray(value.stringFieldSelectors) ? value.stringFieldSelectors : [];
-  if (stringFields.length > 100) throw new Error('Too many custom string fields');
-  return {
-    usernameSelector: selector(value.usernameSelector),
-    passwordSelector: selector(value.passwordSelector),
-    totpSelector: selector(value.totpSelector),
-    submitSelector: selector(value.submitSelector),
-    stringFieldSelectors: stringFields.map(selector).filter(Boolean),
-  };
+  requireTrustedExtensionUi(sender, chrome.runtime.id);
 }
 
 function notifyUnlockProgress(text, detail = {}) {
@@ -962,16 +960,34 @@ function notifyUnlockProgress(text, detail = {}) {
   });
 }
 
-function assertCurrentUnlock(generation) {
-  if (generation !== sessionGeneration) throw new Error('Unlock was cancelled');
+function notifyVaultWriteStatus(requestId, state, detail = {}) {
+  if (!requestId) return;
+  chrome.runtime.sendMessage({
+    type: MSG.VAULT_WRITE_STATUS,
+    requestId,
+    state,
+    ...detail,
+  }, () => { void chrome.runtime.lastError; });
 }
 
-function withTimeout(promise, milliseconds, message) {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), milliseconds);
-  });
-  return Promise.race([Promise.resolve(promise), timeout]).finally(() => clearTimeout(timer));
+async function setVaultWriteIndicator(state, detail = '') {
+  const syncing = state === 'syncing';
+  const failed = state === 'failed';
+  const text = syncing ? '⇧' : failed ? '!' : '';
+  const title = syncing
+    ? tr('PassDav is encrypting and syncing the Vault')
+    : failed
+      ? `${tr('PassDav Vault sync failed')}: ${String(detail).slice(0, 160)}`
+      : 'PassDav';
+  await Promise.allSettled([
+    chrome.action.setBadgeText({ text }),
+    chrome.action.setBadgeBackgroundColor({ color: failed ? '#dc2626' : '#2563eb' }),
+    chrome.action.setTitle({ title }),
+  ]);
+}
+
+function assertCurrentUnlock(generation) {
+  vaultSession.assertCurrent(generation);
 }
 
 function formatBytes(bytes) {
@@ -1031,7 +1047,7 @@ function settle(promise) {
 async function markActivity() {
   cred.markActivity();
   try {
-    await touchArgon2Session(activeIdleTimeoutSec);
+    await touchArgon2Session(vaultSession.getIdleTimeout());
   } catch {
     // Quick unlock is optional; its refresh must not block normal vault use.
   }
@@ -1043,10 +1059,10 @@ async function markActivity() {
  * finished. If persistence fails after mutation, discard the dirty in-memory
  * copy and require a fresh unlock.
  */
-function queueVaultWrite(mutate) {
+function queueVaultWrite(mutate, { onMutated = null } = {}) {
   const run = async () => {
-    if (!remoteWriteEnabled) {
-      throw new Error(readOnlyReason || 'This Vault session is read-only. Reconnect to WebDAV or use a server that provides ETag, then unlock again before saving.');
+    if (!vaultSession.canWrite()) {
+      throw new Error(vaultSession.getReadOnlyReason() || 'This Vault session is read-only. Reconnect to WebDAV or use a server that provides ETag, then unlock again before saving.');
     }
     // The save was initiated by a real user action; refresh the idle deadline
     // before serializing or uploading so the idle alarm cannot race the write.
@@ -1057,16 +1073,28 @@ function queueVaultWrite(mutate) {
       // code: a thrown exception can still happen after a partial mutation.
       mutated = true;
       const result = await mutate();
+      vaultSession.clearWriteError();
+      void setVaultWriteIndicator('syncing');
+      if (onMutated) {
+        try {
+          onMutated(result);
+        } catch {
+          // Persistence must continue even if an editor closed before it
+          // received the optimistic acknowledgement.
+        }
+      }
       await persistVaultNow();
       await markActivity();
+      void setVaultWriteIndicator('idle');
       return result;
     } catch (error) {
       if (!mutated) throw error;
       store.clear();
       clearFillCapabilities();
-      remoteWriteEnabled = false;
-      readOnlyReason = '';
+      vaultSession.setReadOnly();
       await cred.lock();
+      vaultSession.setWriteError('Background Vault sync failed. Unlock PassDav and verify the entry before trying again.');
+      void setVaultWriteIndicator('failed', error?.message || String(error));
       if ([409, 412, 423].includes(error?.status)) {
         if (error?.code === 'MERGE_CONFLICT') throw new Error(error.message);
         throw new Error('Vault changed on the server; locked without overwriting the newer file');
@@ -1077,19 +1105,12 @@ function queueVaultWrite(mutate) {
       );
     }
   };
-  const task = persistQueue.then(run, run);
-  persistQueue = task.catch(() => {});
-  return task;
+  return persistQueue.enqueue(run);
 }
 
 function queueVaultCreation(msg) {
-  const previousWrites = withTimeout(
-    persistQueue,
-    60 * 1000,
-    'A previous Vault write is still in progress. Try again after it finishes.',
-  );
   const run = async () => {
-    const createGeneration = ++sessionGeneration;
+    const createGeneration = vaultSession.beginOperation();
     const password = boundedString(msg.password, 'KDBX password');
     const confirmation = boundedString(msg.passwordConfirmation, 'KDBX password confirmation');
     const name = boundedString(msg.name || 'Passwords', 'database name').trim() || 'Passwords';
@@ -1100,7 +1121,7 @@ function queueVaultCreation(msg) {
     if (Array.from(name).length > 128) throw new Error('Database name is too long');
 
     const cfg = await cred.getConfig();
-    activeIdleTimeoutSec = cfg.idleTimeoutSec;
+    vaultSession.setIdleTimeout(cfg.idleTimeoutSec);
     if (!cfg.url || !cfg.kdbxPath) throw new Error('Save the WebDAV Base URL and Vault path first');
     if (cfg.keyfilePath) {
       throw new Error('Creating a database in PassDav currently requires Keyfile path to be empty');
@@ -1120,17 +1141,18 @@ function queueVaultCreation(msg) {
       const uploaded = await putNewKdbx(fullUrl, auth, candidate.buffer);
       // A lock or another unlock may finish while the PUT is in flight. The
       // remote creation has succeeded, but an explicit lock must stay locked.
-      if (createGeneration !== sessionGeneration) {
+      if (!vaultSession.isCurrent(createGeneration)) {
         discardPendingArgon2Session();
         return { created: true, locked: true, readOnly: true };
       }
       store.activateVault(candidate);
       store.setEtag(uploaded.etag);
       clearFillCapabilities();
-      remoteWriteEnabled = Boolean(uploaded.etag);
-      readOnlyReason = remoteWriteEnabled
-        ? ''
-        : 'The database was created, but the WebDAV server did not provide an ETag. This session is read-only to prevent unsafe overwrites.';
+      if (uploaded.etag) {
+        vaultSession.setWritable();
+      } else {
+        vaultSession.setReadOnly('The database was created, but the WebDAV server did not provide an ETag. This session is read-only to prevent unsafe overwrites.');
+      }
       await safeSaveCachedVault(fullUrl, candidate.buffer, uploaded.etag);
       await commitArgon2Session(cfg.idleTimeoutSec);
       await markActivity();
@@ -1138,7 +1160,7 @@ function queueVaultCreation(msg) {
       return {
         created: true,
         locked: false,
-        readOnly: !remoteWriteEnabled,
+        readOnly: !vaultSession.canWrite(),
         kdf: { name: 'Argon2id', memoryMiB: 64, iterations: 3, parallelism: 2 },
         argon2Ms: argon2.reduce((sum, item) => sum + item.deriveMs, 0),
       };
@@ -1147,39 +1169,38 @@ function queueVaultCreation(msg) {
       throw error;
     }
   };
-  const task = previousWrites.then(run);
-  persistQueue = task.catch(() => {});
-  return task;
+  return persistQueue.enqueue(run, {
+    timeoutMs: 60 * 1000,
+    timeoutMessage: 'A previous Vault write is still in progress. Try again after it finishes.',
+  });
 }
 
 function queueMasterPasswordChange(msg) {
-  const previousWrites = withTimeout(
-    persistQueue,
-    60 * 1000,
-    'A previous Vault write is still in progress. Try again after it finishes.',
-  );
   const run = async () => {
-    if (!store.isLoaded()) throw new Error('Unlock the Vault before changing its master password');
-    if (!remoteWriteEnabled) {
-      throw new Error(readOnlyReason || 'The current Vault session is read-only');
-    }
+    const vaultWasLoaded = store.isLoaded();
     const currentPassword = boundedString(msg.currentPassword, 'current master password');
-    const newPassword = boundedString(msg.newPassword, 'new master password');
-    const confirmation = boundedString(msg.passwordConfirmation, 'master password confirmation');
+    const newPassword = boundedString(msg.newPassword ?? '', 'new master password');
+    const confirmation = boundedString(msg.passwordConfirmation ?? '', 'master password confirmation');
+    const currentKeyFileBase64 = boundedLocalKeyFileBase64(msg.currentKeyFileBase64);
+    const keyFileBase64 = boundedLocalKeyFileBase64(msg.keyFileBase64);
+    const changesPassword = Boolean(newPassword || confirmation);
+    const addsKeyFile = Boolean(keyFileBase64);
+    if (!changesPassword && !addsKeyFile) throw new Error('No database credential change was requested');
     if (!currentPassword) throw new Error('Enter the current master password');
-    if (newPassword !== confirmation) throw new Error('The two new master passwords do not match');
-    if (currentPassword === newPassword) throw new Error('Choose a new master password');
-    if (Array.from(newPassword).length < 12) {
-      throw new Error('Use a new master password or passphrase with at least 12 characters');
+    if (changesPassword) {
+      if (newPassword !== confirmation) throw new Error('The two new master passwords do not match');
+      if (currentPassword === newPassword) throw new Error('Choose a new master password');
+      if (Array.from(newPassword).length < 12) {
+        throw new Error('Use a new master password or passphrase with at least 12 characters');
+      }
     }
 
     await markActivity();
     const cfg = await cred.getConfig();
     const auth = await cred.getWebdavAuth();
-    if (!auth) throw new Error('No WebDAV credentials for password change');
+    if (!auth) throw new Error('No WebDAV credentials for database credential change');
     const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);
-    const activeEtag = store.getEtag();
-    if (!activeEtag) throw new Error('The current Vault has no ETag; refusing an unsafe overwrite');
+    const activeEtag = vaultWasLoaded ? store.getEtag() : null;
 
     // Download the exact encrypted version that will be replaced. Its ETag
     // both detects a stale unlocked session and protects the final PUT.
@@ -1187,27 +1208,43 @@ function queueMasterPasswordChange(msg) {
     if (!remote.buffer || !remote.etag) {
       throw new Error('WebDAV did not return the current encrypted Vault and ETag');
     }
-    if (!sameEntityTag(remote.etag, activeEtag)) {
+    if (activeEtag && !sameEntityTag(remote.etag, activeEtag)) {
       await lockAfterSensitiveWrite();
-      throw new Error('Vault changed on the server; locked without changing its password');
+      throw new Error('Vault changed on the server; locked without changing its credentials');
     }
 
     consumeArgon2Timings();
     discardPendingArgon2Session();
     await ensureArgon2();
     let prepared;
+    let currentKeyFile = null;
+    let newKeyFile = null;
     try {
+      if (currentKeyFileBase64) {
+        currentKeyFile = decodeLocalKeyFileBase64(currentKeyFileBase64);
+      } else if (!vaultWasLoaded && cfg.keyfilePath) {
+        const remoteKeyFile = await fetchKdbx(joinUrl(cfg.url, cfg.keyfilePath), auth);
+        if (!remoteKeyFile.buffer) throw new Error('WebDAV did not return the configured current key file');
+        currentKeyFile = remoteKeyFile.buffer;
+      }
+      if (addsKeyFile) newKeyFile = decodeLocalKeyFileBase64(keyFileBase64);
       prepared = await runArgon2Operation(() =>
-        store.prepareMasterPasswordChange(remote.buffer, currentPassword, newPassword));
+        store.prepareVaultCredentialChange(remote.buffer, currentPassword, {
+          currentKeyFile,
+          newPassword: changesPassword ? newPassword : null,
+          newKeyFile,
+        }));
     } finally {
+      if (currentKeyFile) new Uint8Array(currentKeyFile).fill(0);
+      if (newKeyFile) new Uint8Array(newKeyFile).fill(0);
       // The newly derived result is useful only for the save/reopen proof. It
       // must never become Quick Unlock material before the remote PUT succeeds.
       discardPendingArgon2Session();
     }
 
-    // A password change must have a recoverable old encrypted KDBX before the
+    // A credential change must have a recoverable old encrypted KDBX before the
     // remote file is touched. A duplicate ETag means that backup already exists.
-    await saveVaultBackup(fullUrl, remote.buffer, remote.etag, 'before-password-change');
+    await saveVaultBackup(fullUrl, remote.buffer, remote.etag, 'before-credentials-change');
 
     let putStarted = false;
     try {
@@ -1215,40 +1252,48 @@ function queueMasterPasswordChange(msg) {
       const uploaded = await putKdbx(fullUrl, auth, prepared.buffer, remote.etag);
       await safeSaveCachedVault(fullUrl, prepared.buffer, uploaded.etag || null);
       await lockAfterSensitiveWrite();
-      return { changed: true, locked: true, backupCreated: true };
+      return {
+        changed: true,
+        passwordChanged: changesPassword,
+        keyFileAdded: addsKeyFile,
+        locked: true,
+        backupCreated: true,
+      };
     } catch (error) {
       if (putStarted) await lockAfterSensitiveWrite();
       if ([409, 412, 423].includes(error?.status)) {
         throw new Error('Vault changed on the server; locked without overwriting the newer file');
       }
       throw new Error(
-        `Password change could not be confirmed, so PassDav locked the Vault. ` +
+        `Database credential change could not be confirmed, so PassDav locked the Vault. ` +
         `${error?.message || String(error)}`,
       );
     }
   };
-  const task = previousWrites.then(run);
-  persistQueue = task.catch(() => {});
-  return task;
+  return persistQueue.enqueue(run, {
+    timeoutMs: 60 * 1000,
+    timeoutMessage: 'A previous Vault write is still in progress. Try again after it finishes.',
+  });
 }
 
 async function lockAfterSensitiveWrite() {
-  sessionGeneration += 1;
+  vaultSession.invalidateOperations();
   store.clear();
   clearFillCapabilities();
-  remoteWriteEnabled = false;
-  readOnlyReason = '';
+  vaultSession.setReadOnly();
   await Promise.allSettled([cred.lock(), clearArgon2Session()]);
 }
 
 async function persistVaultNow() {
   if (!store.isLoaded()) throw new Error('Vault not loaded');
-  const cfg = await cred.getConfig();
-  const auth = await cred.getWebdavAuth();
+  const [cfg, auth] = await Promise.all([cred.getConfig(), cred.getWebdavAuth()]);
   if (!auth) throw new Error('No WebDAV credentials for write-back');
-  const { buffer, etag } = await runArgon2Operation(() => store.serializeVault());
   const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);
-  const previous = await safeGetCachedVault(fullUrl);
+  const previousRequest = safeGetCachedVault(fullUrl);
+  const [{ buffer, etag }, previous] = await Promise.all([
+    runArgon2Operation(() => store.serializeVault()),
+    previousRequest,
+  ]);
   let newEtag;
   let finalBuffer = buffer;
   try {
@@ -1284,16 +1329,18 @@ async function persistVaultNow() {
   }
   const currentEtag = newEtag.etag || store.getEtag() || etag;
   store.setEtag(currentEtag);
-  if (previous && sameEntityTag(previous.etag, etag)) {
-    await safeSaveVaultBackup(fullUrl, previous.buffer, previous.etag, 'before-write');
-  }
-  await safeSaveCachedVault(fullUrl, finalBuffer, currentEtag);
+  await Promise.all([
+    previous && sameEntityTag(previous.etag, etag)
+      ? safeSaveVaultBackup(fullUrl, previous.buffer, previous.etag, 'before-write')
+      : Promise.resolve(),
+    safeSaveCachedVault(fullUrl, finalBuffer, currentEtag),
+  ]);
   store.markRemoteWriteCommitted();
 }
 
 function queueBackupRestore(backupId) {
   const run = async () => {
-    if (!store.isLoaded() || !remoteWriteEnabled) {
+    if (!store.isLoaded() || !vaultSession.canWrite()) {
       throw new Error('Unlock the current Vault with WebDAV online before restoring a backup');
     }
     const cfg = await cred.getConfig();
@@ -1313,9 +1360,7 @@ function queueBackupRestore(backupId) {
     await cred.lock();
     return { restored: true, locked: true };
   };
-  const task = persistQueue.then(run, run);
-  persistQueue = task.catch(() => {});
-  return task;
+  return persistQueue.enqueue(run);
 }
 
 async function safeGetCachedVault(url) {
@@ -1363,7 +1408,53 @@ function manualFillBinding(tabId, pageUrl, entryId) {
   return { tabId, frameId: 0, pageUrl, entryId };
 }
 
+function pendingCredentialBinding(sender) {
+  return {
+    tabId: sender?.tab?.id ?? -1,
+  };
+}
+
+async function notifyPendingCredentialBanner(tabId) {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: MSG.REFRESH_CREDENTIAL_SAVE_BANNER });
+  } catch {
+    // The destination may not permit content scripts or may still be loading.
+  }
+}
+
+function pendingCredentialBannerData(pending, binding) {
+  if (!pending) return { pending: null };
+  const entries = store.getEntriesForDomain(pending.url);
+  const alreadySaved = entries.some((entry) =>
+    entry.username === pending.username && entry.password === pending.password);
+  if (alreadySaved) {
+    pendingCredentialSaves.delete(pending.id, binding);
+    return { pending: null, alreadySaved: true };
+  }
+  return {
+    pending: {
+      id: pending.id,
+      expiresAt: pending.expiresAt,
+      username: pending.username,
+      url: pending.url,
+      entries: entries.map(store.toEntrySummary),
+      groups: store.getGroups(),
+    },
+  };
+}
+
+function resolvePendingCredential(sender, value) {
+  if (value === undefined || value === null || value === '') return null;
+  const id = boundedString(value, 'pending credential id');
+  requirePageUrl(sender);
+  const binding = pendingCredentialBinding(sender);
+  const pending = pendingCredentialSaves.get(id, binding);
+  if (!pending) throw new Error('Pending credentials expired; submit the login form again');
+  return { ...pending, binding };
+}
+
 function clearFillCapabilities() {
   fillSessions.clear();
   manualFillSessions.clear();
+  pendingCredentialSaves.clear();
 }

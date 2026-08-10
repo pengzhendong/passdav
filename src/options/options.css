@@ -286,8 +286,82 @@ label.switch-control > span:last-child {
 .security-details-body {
   padding: 11px 10px 12px;
 }
-.security-details-body .create-warning {
+.keyfile-generator-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 7px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.keyfile-single-row {
+  margin: 10px 0 5px;
+}
+.keyfile-generator-row > div:first-child {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 5px;
+}
+.keyfile-generator-row strong,
+.keyfile-generator-row small {
+  display: block;
+  white-space: nowrap;
+}
+.keyfile-generator-row strong {
+  flex: 0 0 auto;
+  font-size: 11px;
+}
+.keyfile-generator-row strong em {
+  color: var(--muted);
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 400;
+}
+.keyfile-generator-row small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9px;
+  text-overflow: ellipsis;
+}
+.keyfile-generator-actions {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 6px;
+}
+button.compact-button,
+button.quiet-button {
+  padding: 6px 9px;
+  font-size: 10px;
+}
+button.quiet-button {
+  color: var(--muted);
+  background: var(--bg);
+  border-color: var(--border);
+  box-shadow: none;
+}
+button.quiet-button:hover:not(:disabled) {
+  color: var(--text);
+  background: #eef2f7;
+}
+.keyfile-safety-hint {
   margin-bottom: 9px;
+}
+.unlock-keyfile-setting {
+  margin-top: 10px;
+}
+.hint.unlock-keyfile-hint {
+  margin: 10px 1px;
+}
+.security-details-body .create-warning {
+  margin-bottom: 0;
 }
 input,
 select {
@@ -597,6 +671,9 @@ button.recycle-restore {
   .switch-grid,
   .health-summary {
     grid-template-columns: 1fr;
+  }
+  .keyfile-generator-actions {
+    justify-content: flex-end;
   }
   .panel-footer {
     align-items: stretch;

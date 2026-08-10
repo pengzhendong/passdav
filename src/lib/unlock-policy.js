@@ -8,9 +8,9 @@ export function remoteResultUsesCache(cached, result) {
 
 /**
  * Offline cache fallback is deliberately narrow. Authentication/authorization
- * failures and keyfile-based Vaults must not silently bypass WebDAV.
+ * failures and remotely fetched key files must not silently bypass WebDAV.
  */
-export function canUseCacheAfterRemoteError(cached, hasKeyfile, error) {
-  if (!cached || hasKeyfile) return false;
+export function canUseCacheAfterRemoteError(cached, needsRemoteKeyFile, error) {
+  if (!cached || needsRemoteKeyFile) return false;
   return error?.isNetworkError === true || Number(error?.status) >= 500;
 }

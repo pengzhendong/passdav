@@ -5,6 +5,7 @@
 // the service worker so content scripts cannot read extension-local secrets.
 
 import { MSG } from '../lib/messages.js';
+import { sendRuntimeData as send } from '../lib/runtime-messaging.js';
 
 let cachedFields;
 let cacheLoaded = false;
@@ -46,17 +47,6 @@ export async function clearCustomFields() {
   await send(MSG.CLEAR_CUSTOM_FIELDS);
   cachedFields = null;
   cacheLoaded = true;
-}
-
-function send(type, payload = {}) {
-  return new Promise((resolve, reject) => {
-    chrome.runtime.sendMessage({ type, ...payload }, (response) => {
-      const error = chrome.runtime.lastError;
-      if (error) reject(new Error(error.message));
-      else if (!response?.ok) reject(new Error(response?.error || 'PassDav is unavailable.'));
-      else resolve(response.data);
-    });
-  });
 }
 
 /** Build a stable CSS selector for an element (id > name > data attr fallback). */

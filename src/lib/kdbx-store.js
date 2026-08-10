@@ -165,33 +165,45 @@ export function getEtag() {
  * change credentials only on that isolated candidate, then prove the result
  * can be reopened. The active in-memory Vault is never mutated.
  */
-export async function prepareMasterPasswordChange(sourceBuffer, currentPassword, newPassword) {
-  if (!db || !credentials) throw new Error('Vault not loaded');
+export async function prepareVaultCredentialChange(
+  sourceBuffer,
+  currentPassword,
+  { currentKeyFile = null, newPassword = null, newKeyFile = null } = {},
+) {
   if (!(sourceBuffer instanceof ArrayBuffer) || !sourceBuffer.byteLength) {
     throw new Error('Current encrypted Vault is unavailable');
   }
 
-  const keyFileHash = credentials.keyFileHash?.getBinary() || null;
+  const activeKeyFileHash = db && credentials ? credentials.keyFileHash?.getBinary() || null : null;
+  const currentKeyMaterial = currentKeyFile || (activeKeyFileHash ? activeKeyFileHash.buffer : null);
   let source;
   try {
     source = await prepareVault(
       sourceBuffer,
       currentPassword,
-      keyFileHash ? keyFileHash.buffer : null,
+      currentKeyMaterial,
     );
   } catch {
-    throw new Error('Current master password could not unlock this Vault');
+    throw new Error('Current master password or existing key file could not unlock this Vault');
   }
 
-  await source.credentials.setPassword(kdbxweb.ProtectedValue.fromString(newPassword));
+  const finalPassword = newPassword ?? currentPassword;
+  if (newPassword !== null) {
+    await source.credentials.setPassword(kdbxweb.ProtectedValue.fromString(newPassword));
+  }
+  if (newKeyFile) await source.credentials.setKeyFile(newKeyFile);
   const buffer = await source.db.save();
-  const verificationKeyFileHash = credentials.keyFileHash?.getBinary() || null;
+  const verificationKeyFileHash = source.credentials.keyFileHash?.getBinary() || null;
   await prepareVault(
     buffer,
-    newPassword,
+    finalPassword,
     verificationKeyFileHash ? verificationKeyFileHash.buffer : null,
   );
   return { buffer, etag };
+}
+
+export async function prepareMasterPasswordChange(sourceBuffer, currentPassword, newPassword) {
+  return prepareVaultCredentialChange(sourceBuffer, currentPassword, { newPassword });
 }
 
 /** Flatten the db into plain entry objects. */

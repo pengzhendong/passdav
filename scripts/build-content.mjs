@@ -1,10 +1,15 @@
 import { build } from 'esbuild';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const outputFile = 'passdav-content.js';
 const outputPath = resolve('dist', outputFile);
 const manifestPath = resolve('dist', 'manifest.json');
+
+await Promise.all([
+  copyFile(resolve('LICENSE'), resolve('dist', 'LICENSE')),
+  copyFile(resolve('THIRD_PARTY_NOTICES.md'), resolve('dist', 'THIRD_PARTY_NOTICES.md')),
+]);
 
 await build({
   entryPoints: [resolve('src/content/content.js')],

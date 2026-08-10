@@ -1,19 +1,88 @@
 import { MSG } from '../lib/messages.js';
+import { calculateEditorWindowHeight, EDITOR_WINDOW_SCREEN_MARGIN } from '../lib/editor-window.js';
 import { getLanguage, localizeStaticDocument, setLanguage, tr } from '../lib/i18n.js';
+import { createRuntimeMessenger, STALE_WORKER_MESSAGE } from '../lib/runtime-messaging.js';
 
 const $ = (selector) => document.querySelector(selector);
+const send = createRuntimeMessenger({ staleWorkerMessage: STALE_WORKER_MESSAGE });
 const searchParams = new URLSearchParams(location.search);
 const entryId = searchParams.get('entryId') || '';
 const createMode = searchParams.get('mode') === 'new';
 const initialUrl = searchParams.get('url') || '';
 let entry = null;
 let initialTotpValue = '';
+let removeTotpRequested = false;
 let activeTab = 'edit';
 let formDirty = false;
 let allowWindowClose = false;
+let activeWriteRequestId = '';
+let editorResizeTimer = null;
+let editorResizeRunning = false;
 const tabScrollPositions = { edit: 0, history: 0, details: 0 };
 
 init();
+setupEditorWindowSizing();
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type !== MSG.VAULT_WRITE_STATUS
+      || message.state !== 'accepted'
+      || message.requestId !== activeWriteRequestId) return;
+  formDirty = false;
+  allowWindowClose = true;
+  showStatus('Entry added. Syncing in background…');
+  setTimeout(closeWindow, 120);
+});
+
+function setupEditorWindowSizing() {
+  scheduleEditorWindowResize();
+  window.addEventListener('load', scheduleEditorWindowResize, { once: true });
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(scheduleEditorWindowResize);
+    observer.observe(document.querySelector('main'));
+  }
+}
+
+function scheduleEditorWindowResize() {
+  if (editorResizeTimer) clearTimeout(editorResizeTimer);
+  editorResizeTimer = setTimeout(() => {
+    editorResizeTimer = null;
+    void resizeEditorWindowToContent();
+  }, 40);
+}
+
+async function resizeEditorWindowToContent() {
+  if (editorResizeRunning) {
+    scheduleEditorWindowResize();
+    return;
+  }
+  editorResizeRunning = true;
+  try {
+    const current = await chrome.windows.getCurrent();
+    if (current?.type !== 'popup' || !Number.isInteger(current.id)) return;
+    const headerHeight = document.querySelector('.editor-header')?.offsetHeight || 0;
+    const mainHeight = document.querySelector('main')?.scrollHeight || 0;
+    const frameHeight = Math.max(0, window.outerHeight - window.innerHeight);
+    const availableHeight = Number.isFinite(screen.availHeight) ? screen.availHeight : current.height;
+    const height = calculateEditorWindowHeight({
+      contentHeight: headerHeight + mainHeight + 2,
+      frameHeight,
+      availableHeight,
+    });
+    if (Math.abs(Number(current.height) - height) < 4) return;
+
+    const update = { height };
+    const availableTop = Number.isFinite(screen.availTop) ? screen.availTop : 0;
+    const availableBottom = availableTop + availableHeight - EDITOR_WINDOW_SCREEN_MARGIN / 2;
+    if (Number.isFinite(current.top) && current.top + height > availableBottom) {
+      update.top = Math.max(availableTop, Math.round(availableBottom - height));
+    }
+    await chrome.windows.update(current.id, update);
+  } catch {
+    // A normal browser tab fallback must never resize its containing window.
+  } finally {
+    editorResizeRunning = false;
+  }
+}
 
 async function init() {
   const languageResult = await send(MSG.GET_LANGUAGE);
@@ -29,18 +98,12 @@ async function init() {
   $('#cancel').addEventListener('click', requestClose);
   $('#delete-entry').addEventListener('click', deleteEntry);
   $('#attribute-add').addEventListener('click', addAttribute);
-  $('#url-add').addEventListener('click', addAdditionalUrl);
   $('#attachment-add').addEventListener('click', () => $('#attachment-file').click());
   $('#attachment-file').addEventListener('change', addAttachments);
   $('#password-reveal').addEventListener('click', togglePasswordVisibility);
   $('#totp-reveal').addEventListener('click', toggleTotpVisibility);
-  $('#totp-remove').addEventListener('change', () => {
-    const removing = $('#totp-remove').checked;
-    $('#entry-totp').disabled = removing;
-    $('#totp-reveal').disabled = removing;
-    $('#entry-totp').value = removing ? '' : initialTotpValue;
-    if (removing) setTotpVisibility(false);
-  });
+  $('#totp-clear').addEventListener('click', clearTotpInput);
+  $('#entry-totp').addEventListener('input', onTotpInput);
   window.addEventListener('beforeunload', warnBeforeUnsavedClose);
 
   if (createMode) {
@@ -154,7 +217,6 @@ function renderEntry(value, groups, attributes, metadata, history) {
     ? tr('The password is sent only to the trusted extension service worker for KDBX encryption.')
     : tr('The current password is never loaded into this window.');
   $('#entry-url').value = value.url || '';
-  renderAdditionalUrls(value.additionalUrls || []);
   $('#entry-notes').value = value.notes || '';
 
   const groupSelect = $('#entry-group');
@@ -295,65 +357,6 @@ function base64ToUint8Array(value) {
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return bytes;
-}
-
-function renderAdditionalUrls(urls) {
-  const list = $('#url-list');
-  list.replaceChildren();
-  for (const url of urls) list.appendChild(createUrlRow(url));
-  $('#url-editor').open = false;
-  updateUrlCount();
-}
-
-function addAdditionalUrl() {
-  $('#url-editor').open = true;
-  const row = createUrlRow();
-  $('#url-list').appendChild(row);
-  updateUrlCount();
-  formDirty = true;
-  row.querySelector('input').focus();
-}
-
-function createUrlRow(value = '') {
-  const row = document.createElement('div');
-  row.className = 'url-row';
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.maxLength = 8192;
-  input.placeholder = 'https://account.example.com/login';
-  input.autocomplete = 'off';
-  input.spellcheck = false;
-  input.value = value;
-  const remove = document.createElement('button');
-  remove.type = 'button';
-  remove.className = 'attribute-icon attribute-delete';
-  remove.title = tr('Delete URL');
-  remove.setAttribute('aria-label', remove.title);
-  remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg>';
-  remove.addEventListener('click', () => {
-    row.remove();
-    updateUrlCount();
-    formDirty = true;
-  });
-  row.append(input, remove);
-  return row;
-}
-
-function updateUrlCount() {
-  $('#url-count').textContent = String(document.querySelectorAll('.url-row').length);
-}
-
-function collectAdditionalUrls() {
-  const primary = $('#entry-url').value.trim().toLowerCase();
-  const seen = new Set(primary ? [primary] : []);
-  const urls = [];
-  for (const input of document.querySelectorAll('.url-row input')) {
-    const value = input.value.trim();
-    if (!value || seen.has(value.toLowerCase())) continue;
-    seen.add(value.toLowerCase());
-    urls.push(value);
-  }
-  return urls;
 }
 
 function renderHistory(history) {
@@ -541,13 +544,35 @@ function formatBytes(bytes) {
 
 function configureTotp(hasTotp, totpValue) {
   initialTotpValue = totpValue;
+  removeTotpRequested = false;
   $('#entry-totp').value = totpValue;
   $('#entry-totp').disabled = false;
   $('#totp-reveal').disabled = false;
-  $('#totp-remove').checked = false;
-  $('#totp-remove-label').hidden = !hasTotp;
   $('#totp-status').textContent = tr(hasTotp ? 'Configured' : 'Not configured');
   setTotpVisibility(false);
+  updateTotpClearState();
+}
+
+function onTotpInput() {
+  removeTotpRequested = Boolean(initialTotpValue && !$('#entry-totp').value.trim());
+  updateTotpClearState();
+}
+
+function clearTotpInput() {
+  const input = $('#entry-totp');
+  if (!input.value) return;
+  input.value = '';
+  removeTotpRequested = Boolean(initialTotpValue);
+  setTotpVisibility(false);
+  updateTotpClearState();
+  formDirty = true;
+  input.focus();
+}
+
+function updateTotpClearState() {
+  const hasValue = Boolean($('#entry-totp').value.trim());
+  $('#totp-clear').disabled = !hasValue;
+  $('#totp-status').textContent = tr(hasValue ? 'Configured' : 'Not configured');
 }
 
 function togglePasswordVisibility() {
@@ -688,7 +713,7 @@ async function saveEntry(event) {
   try {
     const password = $('#entry-password').value;
     const totpValue = $('#entry-totp').value.trim();
-    const totpAction = $('#totp-remove').checked
+    const totpAction = removeTotpRequested
       ? 'remove'
       : totpValue && totpValue !== initialTotpValue ? 'set' : 'keep';
     const fields = {
@@ -696,14 +721,17 @@ async function saveEntry(event) {
       username: $('#entry-username').value,
       password,
       url: $('#entry-url').value.trim(),
-      additionalUrls: collectAdditionalUrls(),
+      // Keep legacy KP2A_URL* values intact without exposing a confusing
+      // advanced editor. New entries use only their primary URL.
+      additionalUrls: createMode ? [] : entry.additionalUrls || [],
       notes: $('#entry-notes').value,
       groupId: $('#entry-group').value,
       attributes: collectAttributes(),
       totpValue,
     };
+    activeWriteRequestId = createMode ? crypto.randomUUID() : '';
     const result = createMode
-      ? await send(MSG.CREATE_ENTRY_DETAILS, fields)
+      ? await send(MSG.CREATE_ENTRY_DETAILS, { ...fields, writeRequestId: activeWriteRequestId })
       : await send(MSG.UPDATE_ENTRY_DETAILS, {
         ...fields,
         entryId: entry.id,
@@ -721,8 +749,9 @@ async function saveEntry(event) {
       : result.data?.updated === false ? 'No changes to save.' : 'Entry updated and synced.');
     formDirty = false;
     allowWindowClose = true;
-    setTimeout(closeWindow, 650);
+    setTimeout(closeWindow, 180);
   } catch (error) {
+    activeWriteRequestId = '';
     showStatus(error?.message || String(error), 'error');
     restoreControls();
   }
@@ -797,25 +826,4 @@ function closeWindow() {
   } catch {
     window.close();
   }
-}
-
-function send(type, payload = {}) {
-  return new Promise((resolve) => {
-    try {
-      chrome.runtime.sendMessage({ type, ...payload }, (response) => {
-        const error = chrome.runtime.lastError;
-        const result = response || { ok: false, error: error?.message || 'No response from PassDav.' };
-        if (!result.ok && /^Unknown message:/i.test(result.error || '')) {
-          resolve({
-            ok: false,
-            error: 'PassDav was updated while an older background process was still running. Reload it on chrome://extensions, then unlock the Vault again.',
-          });
-          return;
-        }
-        resolve(result);
-      });
-    } catch (error) {
-      resolve({ ok: false, error: error?.message || String(error) });
-    }
-  });
 }

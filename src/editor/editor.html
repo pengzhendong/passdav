@@ -53,18 +53,6 @@
             </div>
           </section>
 
-          <details id="url-editor" class="card expandable-card">
-            <summary>
-              <span>Additional URLs</span>
-              <span id="url-count" class="count-badge">0</span>
-            </summary>
-            <div class="details-body">
-              <p class="hint">KeePassXC-compatible <code>KP2A_URL*</code> addresses. Any of these URLs can match this entry.</p>
-              <div id="url-list"></div>
-              <button id="url-add" class="secondary-button add-button" type="button">+ Add URL</button>
-            </div>
-          </details>
-
           <details id="totp-editor" class="card expandable-card">
             <summary>
               <span>TOTP</span>
@@ -77,11 +65,10 @@
                 <button id="totp-reveal" class="secret-reveal" type="button" aria-label="Show TOTP configuration" title="Show TOTP configuration">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
                 </button>
+                <button id="totp-clear" class="secret-reveal secret-clear" type="button" aria-label="Clear TOTP configuration" title="Clear TOTP configuration">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg>
+                </button>
               </div>
-              <label id="totp-remove-label" class="inline-check danger-check" hidden>
-                <input id="totp-remove" type="checkbox" />
-                <span>Remove the current TOTP</span>
-              </label>
             </div>
           </details>
 

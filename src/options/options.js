@@ -2,16 +2,30 @@ import { MSG } from '../lib/messages.js';
 import { deleteVaultBackup, getVaultBackup, listVaultBackups } from '../lib/vault-cache.js';
 import { assertSafeWebdavUrl } from '../lib/webdav.js';
 import { DEFAULT_LANGUAGE, getLanguage, localizeStaticDocument, setLanguage, tr } from '../lib/i18n.js';
+import { bytesToBase64, generateKeePassKeyFile, keyFileNameFromVaultPath } from '../lib/keyfile-generator.js';
+import { assertLocalKeyFile, readLocalKeyFileBase64 } from '../lib/local-keyfile.js';
+import {
+  clearRememberedKeyFileHandle,
+  getRememberedKeyFileHandle,
+  readFileHandle,
+  saveRememberedKeyFileHandle,
+  supportsPersistentFileHandles,
+} from '../lib/local-keyfile-handle.js';
+import { sendRuntimeMessage as send } from '../lib/runtime-messaging.js';
 
 const $ = (s) => document.querySelector(s);
 let savedWebdavUser = '';
 let messageTimer = null;
 let settingsDirty = false;
 let savedLanguage = DEFAULT_LANGUAGE;
+let generatedKeyFile = null;
+let generatedKeyFileName = '';
+let rememberedUnlockKeyFileHandle = null;
 
 init();
 
 async function init() {
+  const focusUnlockKeyFile = new URLSearchParams(location.search).has('unlock-keyfile');
   setupTabs();
   const res = await send(MSG.GET_CONFIG);
   const cfg = res?.data?.config || {};
@@ -31,20 +45,85 @@ async function init() {
   $('#language').addEventListener('change', changeLanguage);
 
   for (const control of document.querySelectorAll(
-    '#url, #kdbxPath, #keyfilePath, #wd-user, #wd-pass, #credentialStorage, #idleTimeoutSec, #autoFillSingleTotp, #autoSubmit',
+    '#url, #kdbxPath, #keyfilePath, #wd-user, #wd-pass, #credentialStorage, #idleTimeoutSec, #autoFillSingleTotp, #autoSubmit, #current-kdbx-pass, #changed-kdbx-pass, #confirm-changed-kdbx-pass',
   )) {
     control.addEventListener('input', markSettingsDirty);
     control.addEventListener('change', markSettingsDirty);
   }
   window.addEventListener('beforeunload', warnBeforeUnsavedSettingsClose);
 
-  $('#save-config').addEventListener('click', saveConfig);
+  for (const button of document.querySelectorAll('[data-action="save-config"]')) {
+    button.addEventListener('click', saveConfig);
+  }
   $('#create-vault').addEventListener('click', createVault);
-  $('#change-master-password').addEventListener('click', changeMasterPassword);
   $('#backup-list').addEventListener('click', onBackupAction);
   $('#recycle-list').addEventListener('click', onRecycleAction);
   $('#run-health-report').addEventListener('click', runHealthReport);
+  $('#generate-keyfile').addEventListener('click', generateAndDownloadKeyFile);
+  $('#discard-generated-keyfile').addEventListener('click', discardGeneratedKeyFile);
+  $('#choose-unlock-keyfile').addEventListener('click', chooseRememberedUnlockKeyFile);
+  $('#clear-unlock-keyfile').addEventListener('click', clearRememberedUnlockKeyFile);
+  await refreshRememberedUnlockKeyFile();
+  if (focusUnlockKeyFile) {
+    $('#choose-unlock-keyfile').focus();
+  }
   await refreshBackups();
+}
+
+async function chooseRememberedUnlockKeyFile() {
+  if (!supportsPersistentFileHandles(window)) {
+    show('This browser cannot remember a local key file handle.', 'error', 7000);
+    return;
+  }
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      multiple: false,
+      types: [{
+        description: tr('KeePass key file'),
+        accept: { 'application/octet-stream': ['.keyx', '.key'] },
+      }],
+    });
+    if (!handle) return;
+    const result = await readFileHandle(handle, { requestPermission: true });
+    if (!result.file) throw new Error('Permission to read the local key file was not granted');
+    assertLocalKeyFile(result.file);
+    await saveRememberedKeyFileHandle(handle);
+    rememberedUnlockKeyFileHandle = handle;
+    renderRememberedUnlockKeyFile();
+    show('Local key file remembered. You can now unlock from the popup.');
+  } catch (error) {
+    if (error?.name !== 'AbortError') show(error?.message || 'Local key file could not be read', 'error', 7000);
+  }
+}
+
+async function clearRememberedUnlockKeyFile() {
+  try {
+    await clearRememberedKeyFileHandle();
+    rememberedUnlockKeyFileHandle = null;
+    renderRememberedUnlockKeyFile();
+    show('Remembered local key file cleared.');
+  } catch (error) {
+    show(error?.message || 'Unable to remember the local key file', 'error', 7000);
+  }
+}
+
+async function refreshRememberedUnlockKeyFile() {
+  if (!supportsPersistentFileHandles(window)) {
+    $('#choose-unlock-keyfile').disabled = true;
+    $('#unlock-keyfile-status').textContent = tr('Not supported by this browser');
+    return;
+  }
+  rememberedUnlockKeyFileHandle = await getRememberedKeyFileHandle().catch(() => null);
+  renderRememberedUnlockKeyFile();
+}
+
+function renderRememberedUnlockKeyFile() {
+  const handle = rememberedUnlockKeyFileHandle;
+  const status = $('#unlock-keyfile-status');
+  status.textContent = handle ? tr('{name} · remembered', { name: handle.name }) : tr('Not selected');
+  status.title = handle?.name || tr('No local key file');
+  $('#clear-unlock-keyfile').hidden = !handle;
+  $('#choose-unlock-keyfile').textContent = tr(handle ? 'Replace…' : 'Choose and remember…');
 }
 
 async function runHealthReport() {
@@ -218,14 +297,28 @@ function formatDateTime(value) {
   return Number.isFinite(date.getTime()) ? date.toLocaleString(getLanguage()) : '';
 }
 
-async function saveConfig() {
-  const button = $('#save-config');
+async function saveConfig(event) {
+  const button = event?.currentTarget || $('#save-config');
+  let credentialChange;
+  try {
+    credentialChange = button.id === 'save-security' ? await readVaultCredentialChange() : undefined;
+  } catch (error) {
+    show(error?.message || 'Local key file could not be read', 'error', 7000);
+    return;
+  }
+  if (credentialChange === null) return;
+  if (credentialChange?.keyFileBase64 && !confirm(tr('I have safely stored the downloaded key file. Add or replace the Vault key file now? The database will no longer open without it.'))) {
+    return;
+  }
   button.disabled = true;
   try {
-    if (await persistSettings()) {
-      show('Settings saved.');
-      await refreshBackups();
+    if (!(await persistSettings())) return;
+    if (credentialChange) {
+      await changeVaultCredentials(credentialChange);
+      return;
     }
+    show('Settings saved.');
+    await refreshBackups();
   } finally {
     button.disabled = false;
   }
@@ -369,48 +462,129 @@ async function createVault() {
   }
 }
 
-async function changeMasterPassword() {
+async function readVaultCredentialChange() {
   const currentPassword = $('#current-kdbx-pass').value;
   const newPassword = $('#changed-kdbx-pass').value;
   const confirmation = $('#confirm-changed-kdbx-pass').value;
+  const changesPassword = Boolean(newPassword || confirmation);
+  const addsKeyFile = Boolean(generatedKeyFile);
+  if (!changesPassword && !addsKeyFile) return undefined;
   if (!currentPassword) {
     show('Enter the current master password.', 'error');
-    return;
+    return null;
   }
-  if (Array.from(newPassword).length < 12) {
-    show('Use a new master password or passphrase with at least 12 characters.', 'error');
-    return;
-  }
-  if (newPassword !== confirmation) {
-    show('The two new master passwords do not match.', 'error');
-    return;
-  }
-  if (currentPassword === newPassword) {
-    show('Choose a different master password.', 'error');
-    return;
-  }
-
-  const button = $('#change-master-password');
-  button.disabled = true;
-  show('Verifying, backing up, and re-encrypting the database…', 'progress', 0);
-  try {
-    const res = await send(MSG.CHANGE_MASTER_PASSWORD, {
-      currentPassword,
-      newPassword,
-      passwordConfirmation: confirmation,
-    });
-    if (!res?.ok) {
-      show(res?.error || 'Master password change failed.', 'error', 9000);
-      return;
+  if (changesPassword) {
+    if (Array.from(newPassword).length < 12) {
+      show('Use a new master password or passphrase with at least 12 characters.', 'error');
+      return null;
     }
-    show('Master password changed. The old encrypted Vault is in Backups. Unlock PassDav again with the new password.', 'success', 9000);
-    await refreshBackups();
+    if (newPassword !== confirmation) {
+      show('The two new master passwords do not match.', 'error');
+      return null;
+    }
+    if (currentPassword === newPassword) {
+      show('Choose a different master password.', 'error');
+      return null;
+    }
+  }
+  if (addsKeyFile && $('#keyfilePath').value.trim()) {
+    show('Clear the WebDAV key file path under Settings before adding a local key file.', 'error', 7000);
+    return null;
+  }
+  const currentKeyFileBase64 = await readRememberedUnlockKeyFileBase64();
+  return {
+    currentPassword,
+    newPassword: changesPassword ? newPassword : '',
+    passwordConfirmation: changesPassword ? confirmation : '',
+    currentKeyFileBase64,
+    keyFileBase64: addsKeyFile ? bytesToBase64(generatedKeyFile) : '',
+  };
+}
+
+async function changeVaultCredentials(credentialChange) {
+  show('Verifying, backing up, and re-encrypting the database…', 'progress', 0);
+  const res = await send(MSG.CHANGE_MASTER_PASSWORD, credentialChange);
+  if (!res?.ok) {
+    settingsDirty = true;
+    show(res?.error || 'Database credential change failed.', 'error', 9000);
+    return false;
+  }
+  $('#current-kdbx-pass').value = '';
+  $('#changed-kdbx-pass').value = '';
+  $('#confirm-changed-kdbx-pass').value = '';
+  if (credentialChange.keyFileBase64) {
+    clearGeneratedKeyFile();
+    await clearRememberedKeyFileHandle().catch(() => {});
+    rememberedUnlockKeyFileHandle = null;
+    renderRememberedUnlockKeyFile();
+  }
+  const success = credentialChange.keyFileBase64
+    ? credentialChange.newPassword
+      ? 'Master password and key file updated. The old encrypted Vault is in Backups. Select the downloaded key file above, then unlock with both new credentials.'
+      : 'Key file added. The old encrypted Vault is in Backups. Select the downloaded key file above, then unlock with your master password.'
+    : 'Master password changed. The old encrypted Vault is in Backups. Unlock PassDav again with the new password.';
+  show(success, 'success', 9000);
+  await refreshBackups();
+  return true;
+}
+
+async function generateAndDownloadKeyFile() {
+  const button = $('#generate-keyfile');
+  button.disabled = true;
+  try {
+    const bytes = await generateKeePassKeyFile();
+    clearGeneratedKeyFile();
+    generatedKeyFile = bytes;
+    generatedKeyFileName = keyFileNameFromVaultPath($('#kdbxPath').value);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/xml' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = generatedKeyFileName;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    renderGeneratedKeyFile();
+    show('Key file generated and downloaded. Keep it safe, then save to add it to the Vault.', 'success', 6000);
+  } catch (error) {
+    show(error?.message || 'Unable to generate the key file.', 'error', 7000);
   } finally {
-    $('#current-kdbx-pass').value = '';
-    $('#changed-kdbx-pass').value = '';
-    $('#confirm-changed-kdbx-pass').value = '';
     button.disabled = false;
   }
+}
+
+function discardGeneratedKeyFile() {
+  clearGeneratedKeyFile();
+  show('Generated key file discarded. The downloaded copy was not deleted.', 'success');
+}
+
+function clearGeneratedKeyFile() {
+  generatedKeyFile?.fill(0);
+  generatedKeyFile = null;
+  generatedKeyFileName = '';
+  renderGeneratedKeyFile();
+}
+
+function renderGeneratedKeyFile() {
+  const status = $('#generated-keyfile-status');
+  if (!status) return;
+  status.textContent = generatedKeyFile
+    ? tr('Ready to add: {name}', { name: generatedKeyFileName })
+    : tr('Add or replace');
+  $('#discard-generated-keyfile').hidden = !generatedKeyFile;
+  $('#generate-keyfile').textContent = tr(generatedKeyFile ? 'Generate again' : 'Generate .keyx');
+}
+
+async function readRememberedUnlockKeyFileBase64() {
+  if (!rememberedUnlockKeyFileHandle) return '';
+  let result;
+  try {
+    result = await readFileHandle(rememberedUnlockKeyFileHandle, { requestPermission: true });
+  } catch {
+    throw new Error(tr('The remembered key file is unavailable. Choose it again.'));
+  }
+  if (!result.file) {
+    throw new Error(tr('Permission to read the remembered key file is required. Choose the file again if permission was denied.'));
+  }
+  return readLocalKeyFileBase64(result.file);
 }
 
 function databaseNameFromPath(path) {
@@ -496,6 +670,7 @@ function formatBytes(bytes) {
 function backupReason(reason) {
   if (reason === 'before-restore') return tr('before restore');
   if (reason === 'before-password-change') return tr('before password change');
+  if (reason === 'before-credentials-change') return tr('before credential change');
   if (reason === 'before-merge') return tr('remote version before merge');
   if (reason === 'merge-conflict-local') return tr('local version before merge');
   return tr('before write');
@@ -514,13 +689,4 @@ function show(text, kind = 'success', timeout = 2500) {
       messageTimer = null;
     }, timeout);
   }
-}
-
-function send(type, payload = {}) {
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage({ type, ...payload }, (response) => {
-      const error = chrome.runtime.lastError;
-      resolve(response || { ok: false, error: error?.message || 'No response from PassDav.' });
-    });
-  });
 }
