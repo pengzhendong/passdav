@@ -43,6 +43,7 @@ async function init() {
   savedWebdavUser = cfg.webdavUser || '';
   $('#wd-user').value = savedWebdavUser;
   $('#language').addEventListener('change', changeLanguage);
+  $('#copy-diagnostics').addEventListener('click', copyDiagnostics);
 
   for (const control of document.querySelectorAll(
     '#url, #kdbxPath, #keyfilePath, #wd-user, #wd-pass, #credentialStorage, #idleTimeoutSec, #autoFillSingleTotp, #autoSubmit, #current-kdbx-pass, #changed-kdbx-pass, #confirm-changed-kdbx-pass',
@@ -68,6 +69,38 @@ async function init() {
     $('#choose-unlock-keyfile').focus();
   }
   await refreshBackups();
+}
+
+async function copyDiagnostics() {
+  const button = $('#copy-diagnostics');
+  button.disabled = true;
+  try {
+    const result = await send(MSG.GET_DIAGNOSTICS);
+    if (!result?.ok) throw new Error(result?.error || 'Unable to collect diagnostics');
+    await copyText(JSON.stringify(result.data, null, 2));
+    show('Redacted diagnostics copied.');
+  } catch (error) {
+    show(error?.message || 'Unable to copy diagnostics', 'error', 7000);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand('copy');
+    area.remove();
+    if (!copied) throw new Error('Clipboard access was denied');
+  }
 }
 
 async function chooseRememberedUnlockKeyFile() {

@@ -9,9 +9,10 @@
     "build": "vite build && node scripts/build-content.mjs",
     "preview": "vite preview",
     "test": "node --test test/core.test.js",
+    "test:i18n": "node scripts/check-i18n.mjs",
     "test:e2e": "npm run build && playwright test",
     "test:e2e:run": "playwright test",
-    "check": "npm test && npm run build && npm run test:e2e:run"
+    "check": "npm test && npm run test:i18n && npm run build && npm run test:e2e:run"
   },
   "dependencies": {
     "hash-wasm": "^4.12.0",

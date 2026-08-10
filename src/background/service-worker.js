@@ -29,12 +29,10 @@ import {
 import { canUseCacheAfterRemoteError, remoteResultUsesCache } from '../lib/unlock-policy.js';
 import { parseTotpSeed } from '../lib/totp.js';
 import { getLanguage, tr } from '../lib/i18n.js';
+import { buildRedactedDiagnostics } from '../lib/diagnostics.js';
 import {
-  boundedAttachmentData,
   boundedLocalKeyFileBase64,
   boundedString,
-  normalizeAdditionalAttributes,
-  normalizeAdditionalUrls,
   normalizeCustomFields,
   requireExtensionUi as requireTrustedExtensionUi,
   requirePageOrigin,
@@ -42,6 +40,7 @@ import {
 } from './message-guards.js';
 import { createSerializedTaskQueue } from './serialized-task-queue.js';
 import { createVaultSessionState } from './vault-session-state.js';
+import { canHandleEntryMessage, handleEntryMessage } from './entry-message-handler.js';
 import contentStyles from '../content/content.css?inline';
 
 const contentScriptFile = 'passdav-content.js';
@@ -106,6 +105,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 async function handle(msg, sender) {
+  if (canHandleEntryMessage(msg?.type)) {
+    return handleEntryMessage(msg, sender, {
+      markActivity,
+      notifyVaultWriteStatus,
+      queueVaultWrite,
+      requireExtensionUi,
+    });
+  }
   switch (msg.type) {
     case MSG.GET_LANGUAGE:
       await cred.getConfig();
@@ -132,6 +139,20 @@ async function handle(msg, sender) {
         readOnlyReason: tr(sessionState.readOnlyReason),
         writeError: tr(sessionState.writeError),
       };
+    }
+
+    case MSG.GET_DIAGNOSTICS: {
+      requireExtensionUi(sender);
+      const cfg = await cred.getConfig();
+      const sessionState = vaultSession.snapshot(store.isLoaded());
+      return buildRedactedDiagnostics({
+        manifest: chrome.runtime.getManifest(),
+        config: cfg,
+        session: { locked: !store.isLoaded(), ...sessionState },
+        hasWebdavAuth: await cred.hasWebdavAuth(),
+        hasWebdavPermission: await hasWebdavPermission(cfg),
+        quickUnlockAvailable: await hasArgon2Session(),
+      });
     }
 
     case MSG.UNLOCK_PROGRESS:
@@ -426,196 +447,6 @@ async function handle(msg, sender) {
     case MSG.CHANGE_MASTER_PASSWORD: {
       requireExtensionUi(sender);
       return queueMasterPasswordChange(msg);
-    }
-
-    case MSG.GET_ALL_ENTRIES:
-      requireExtensionUi(sender);
-      return store.getAllEntrySummariesForUi();
-
-    case MSG.GET_ENTRY_PASSWORD: {
-      requireExtensionUi(sender);
-      const entry = store.getEntryById(msg.entryId);
-      if (!entry) throw new Error('Entry not found');
-      await markActivity();
-      return { password: entry.password };
-    }
-
-    case MSG.GET_ENTRY_EDITOR_DATA: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      const entry = store.getEntryById(entryId);
-      if (!entry) throw new Error('Entry not found');
-      await markActivity();
-      return {
-        entry: {
-          id: entry.id,
-          title: entry.title,
-          username: entry.username,
-          url: entry.url,
-          additionalUrls: entry.additionalUrls || [],
-          notes: entry.notes,
-          groupId: entry.groupId,
-          hasPassword: Boolean(entry.password),
-          hasTotp: Boolean(entry.totp),
-          totpValue: entry.totp || '',
-        },
-        attributes: store.getEntryAdditionalAttributes(entryId) || [],
-        metadata: store.getEntryMetadata(entryId),
-        history: store.getEntryHistory(entryId) || [],
-        groups: store.getGroups(),
-      };
-    }
-
-    case MSG.GET_ENTRY_CREATE_DATA: {
-      requireExtensionUi(sender);
-      if (!store.isLoaded()) throw new Error('Unlock the Vault before creating an entry');
-      await markActivity();
-      return { groups: store.getGroups() };
-    }
-
-    case MSG.CREATE_ENTRY_DETAILS: {
-      requireExtensionUi(sender);
-      const title = boundedString(msg.title, 'title');
-      const username = boundedString(msg.username, 'username');
-      const password = boundedString(msg.password, 'password');
-      const url = boundedString(msg.url, 'URL');
-      const additionalUrls = normalizeAdditionalUrls(msg.additionalUrls);
-      const notes = boundedString(msg.notes, 'notes');
-      const groupId = boundedString(msg.groupId, 'group id');
-      const attributes = normalizeAdditionalAttributes(msg.attributes);
-      const totp = boundedString(msg.totpValue || '', 'TOTP secret').trim();
-      if (totp.length > 8192) throw new Error('TOTP value is too long');
-      if (totp && !parseTotpSeed(totp)) {
-        throw new Error('Invalid TOTP secret. Paste a Base32 secret or an otpauth:// URI.');
-      }
-      const writeRequestId = msg.writeRequestId === undefined
-        ? ''
-        : boundedString(msg.writeRequestId, 'write request id');
-      const id = await queueVaultWrite(
-        () => store.addEntry({
-          title,
-          username,
-          password,
-          url,
-          additionalUrls,
-          notes,
-          groupId,
-          totp,
-          attributes,
-        }),
-        {
-          onMutated: (entryId) => notifyVaultWriteStatus(writeRequestId, 'accepted', { entryId }),
-        },
-      );
-      return { created: true, entryId: id };
-    }
-
-    case MSG.UPDATE_ENTRY_DETAILS: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      const title = boundedString(msg.title, 'title');
-      const username = boundedString(msg.username, 'username');
-      const url = boundedString(msg.url, 'URL');
-      const additionalUrls = normalizeAdditionalUrls(msg.additionalUrls);
-      const notes = boundedString(msg.notes, 'notes');
-      const groupId = boundedString(msg.groupId, 'group id');
-      const attributes = normalizeAdditionalAttributes(msg.attributes);
-      const fields = { title, username, url, additionalUrls, notes, groupId, attributes };
-      if (msg.passwordChanged === true) fields.password = boundedString(msg.password, 'password');
-      const totpAction = msg.totpAction || 'keep';
-      if (!['keep', 'set', 'remove'].includes(totpAction)) throw new Error('Invalid TOTP action');
-      if (totpAction === 'remove') fields.totp = '';
-      if (totpAction === 'set') {
-        const value = boundedString(msg.totpValue, 'TOTP secret').trim();
-        if (value.length > 8192) throw new Error('TOTP value is too long');
-        if (!parseTotpSeed(value)) {
-          throw new Error('Invalid TOTP secret. Paste a Base32 secret or an otpauth:// URI.');
-        }
-        fields.totp = value;
-      }
-      const updated = await queueVaultWrite(() => store.updateEntry(entryId, fields));
-      return { updated: updated !== false };
-    }
-
-    case MSG.DELETE_ENTRY: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      await queueVaultWrite(() => store.deleteEntryToRecycleBin(entryId));
-      return { deleted: true, recycled: true };
-    }
-
-    case MSG.GET_RECYCLE_BIN:
-      requireExtensionUi(sender);
-      if (!store.isLoaded()) throw new Error('Unlock the Vault to view the recycle bin');
-      await markActivity();
-      return { entries: store.getRecycledEntrySummaries() };
-
-    case MSG.RESTORE_RECYCLED_ENTRY: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      await queueVaultWrite(() => store.restoreRecycledEntry(entryId));
-      return { restored: true };
-    }
-
-    case MSG.GET_ENTRY_HISTORY: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      const history = store.getEntryHistory(entryId);
-      if (!history) throw new Error('Entry not found');
-      await markActivity();
-      return { history };
-    }
-
-    case MSG.GET_PASSWORD_HEALTH:
-      requireExtensionUi(sender);
-      if (!store.isLoaded()) throw new Error('Unlock the Vault to run the offline health report');
-      await markActivity();
-      return store.getPasswordHealthReport();
-
-    case MSG.GET_ENTRY_ATTACHMENT: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      const name = boundedString(msg.name, 'attachment name');
-      const attachment = store.getEntryAttachment(entryId, name);
-      if (!attachment) throw new Error('Attachment not found');
-      await markActivity();
-      return attachment;
-    }
-
-    case MSG.ADD_ENTRY_ATTACHMENTS: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      if (!Array.isArray(msg.attachments) || msg.attachments.length > 10) {
-        throw new Error('Invalid attachment list');
-      }
-      const encodedTotal = msg.attachments.reduce(
-        (total, attachment) => total + (typeof attachment?.base64 === 'string' ? attachment.base64.length : 0),
-        0,
-      );
-      if (encodedTotal > 14 * 1024 * 1024) throw new Error('Attachments exceed the 10 MB batch limit');
-      const attachments = msg.attachments.map((attachment, index) => ({
-        name: boundedString(attachment?.name, `attachment ${index + 1} name`),
-        base64: boundedAttachmentData(attachment?.base64, `attachment ${index + 1} data`),
-      }));
-      await queueVaultWrite(() => store.addEntryAttachments(entryId, attachments));
-      return { added: attachments.length };
-    }
-
-    case MSG.REMOVE_ENTRY_ATTACHMENT: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      const name = boundedString(msg.name, 'attachment name');
-      await queueVaultWrite(() => store.removeEntryAttachment(entryId, name));
-      return { removed: true };
-    }
-
-    case MSG.RESTORE_ENTRY_HISTORY: {
-      requireExtensionUi(sender);
-      const entryId = boundedString(msg.entryId, 'entry id');
-      const revisionIndex = Number(msg.revisionIndex);
-      const modifiedAt = boundedString(msg.modifiedAt || '', 'revision timestamp');
-      await queueVaultWrite(() => store.restoreEntryHistory(entryId, revisionIndex, modifiedAt));
-      return { restored: true };
     }
 
     case MSG.GET_ENTRIES_FOR_DOMAIN: {

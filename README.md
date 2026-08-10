@@ -35,6 +35,7 @@ A WebDAV-backed KeePass password manager for the browser. Your `.kdbx` vault liv
 - **Encrypted local backups** — retains the five most recent pre-write KDBX snapshots per Vault, with download and ETag-protected restore controls
 - **Three-way WebDAV merge** — on an ETag conflict, automatically merges only changes proven to be on different KDBX objects from a verified encrypted common base; same-entry/group conflicts are preserved as encrypted backups and rejected for manual review
 - **Automatic field detection** — like KeePassXC-Browser, a content script scans HTTP(S) pages as they load; secrets remain behind service-worker checks and page-bound fill tokens
+- **Redacted diagnostics** — Settings can copy version, configuration flags, and runtime state without including WebDAV hosts/paths, usernames, passwords, entries, UUIDs, or key-file data
 
 Popup action icons use Fork Awesome glyphs (CC BY 3.0); the “Redetect login fields” button matches KeePassXC-Browser's `list-alt` icon.
 
@@ -65,6 +66,7 @@ To create a database, open the **Create database** tab in Settings. The Vault pa
 src/
   background/service-worker.js   # message hub, vault fetch/decrypt, idle lock
   background/message-guards.js   # trusted-sender checks and bounded message inputs
+  background/entry-message-handler.js # trusted entry/editor/recycle/history routes
   background/serialized-task-queue.js # ordered Vault mutations and timeout barriers
   background/vault-session-state.js # lock generation, write access, and idle state
   content/
@@ -81,6 +83,7 @@ src/
     webdav.js                    # conditional GET/PUT, HTTPS, Basic Auth, ETags
     vault-cache.js               # encrypted KDBX cache in IndexedDB
     kdbx-store.js                # kdbxweb decrypt + metadata index + entry query
+    kdbx-merge.js                # pure three-way merge signatures and conflict analysis
     fill-session.js              # short-lived page/frame-bound fill tokens
     runtime-messaging.js         # shared callback/error handling for extension messages
     local-keyfile.js             # bounded local key-file encoding/decoding

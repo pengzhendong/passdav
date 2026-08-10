@@ -142,6 +142,18 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await expect(optionsPage).toHaveURL(/options\.html\?unlock-keyfile=1#security$/);
     await expect(optionsPage.locator('#panel-security')).toBeVisible();
     await expect(optionsPage.locator('#choose-unlock-keyfile')).toBeFocused();
+    const diagnostics = await sendExtensionMessage(optionsPage, { type: 'get-diagnostics' });
+    expect(diagnostics.ok).toBe(true);
+    expect(diagnostics.data.connection).toMatchObject({
+      configured: true,
+      protocol: 'http:',
+      vaultPathConfigured: true,
+      webdavCredentialsConfigured: true,
+    });
+    expect(JSON.stringify(diagnostics.data)).not.toContain(baseUrl);
+    await optionsPage.locator('#tab-settings').click();
+    await optionsPage.locator('#copy-diagnostics').click();
+    await expect(optionsPage.locator('#msg')).toContainText(/已复制|copied/i);
     await optionsPage.close();
 
     const unlockPopup = await context.newPage();
@@ -152,26 +164,28 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await expect(unlockPopup.locator('#unlocked-view')).toBeVisible();
     await expect(unlockPopup.locator('#search')).toBeFocused();
 
-    const createData = await sendExtensionMessage(unlockPopup, { type: 'entry-create-data' });
-    expect(createData.ok).toBe(true);
-    const groupId = createData.data.groups[0].id;
-    const created = await sendExtensionMessage(unlockPopup, {
-      type: 'create-entry-details',
-      title: 'E2E Login',
-      username: 'alice',
-      password: 'initial password',
-      url: `${baseUrl}/login`,
-      additionalUrls: [],
-      notes: 'created by the extension E2E test',
-      groupId,
-      attributes: [{ name: 'environment', value: 'test', protected: false }],
-      totpValue: '',
-    });
-    expect(created.ok).toBe(true);
-    expect(putRequests).toHaveLength(1);
+    const createEditor = await context.newPage();
+    await createEditor.goto(
+      `chrome-extension://${extensionId}/src/editor/editor.html?mode=new&url=${encodeURIComponent(`${baseUrl}/login`)}`,
+    );
+    await expect(createEditor.locator('#entry-title')).toBeFocused();
+    await createEditor.locator('#entry-title').fill('E2E Login');
+    await createEditor.locator('#entry-username').fill('alice');
+    await createEditor.locator('#entry-password').fill('initial password');
+    await createEditor.locator('#entry-notes').fill('created by the extension E2E test');
+    await createEditor.locator('#attribute-editor summary').click();
+    await createEditor.locator('#attribute-add').click();
+    await createEditor.locator('.attribute-name').fill('environment');
+    await createEditor.locator('.attribute-value').fill('test');
+    await createEditor.locator('#save').click();
+    await createEditor.waitForEvent('close');
+    await expect.poll(() => putRequests.length).toBe(1);
     expect(putRequests[0]).toMatchObject({ ifMatch: INITIAL_ETAG, previousEtag: INITIAL_ETAG });
 
-    const entryId = created.data.entryId;
+    const entriesAfterCreate = await sendExtensionMessage(unlockPopup, { type: 'all-entries' });
+    const createdSummary = entriesAfterCreate.data.entries.find((entry) => entry.username === 'alice');
+    expect(createdSummary).toBeTruthy();
+    const entryId = createdSummary.id;
     const createdEntry = await sendExtensionMessage(unlockPopup, {
       type: 'entry-editor-data',
       entryId,
@@ -188,22 +202,20 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
       protected: false,
     });
 
-    const updated = await sendExtensionMessage(unlockPopup, {
-      type: 'update-entry-details',
-      entryId,
-      title: 'E2E Login Updated',
-      username: 'alice+updated',
-      password: 'updated password',
-      passwordChanged: true,
-      url: `${baseUrl}/login`,
-      additionalUrls: [],
-      notes: 'updated by the extension E2E test',
-      groupId,
-      attributes: [{ name: 'environment', value: 'e2e', protected: false }],
-      totpAction: 'keep',
-    });
-    expect(updated).toMatchObject({ ok: true, data: { updated: true } });
-    expect(putRequests).toHaveLength(2);
+    const updateEditor = await context.newPage();
+    await updateEditor.goto(
+      `chrome-extension://${extensionId}/src/editor/editor.html?entryId=${encodeURIComponent(entryId)}`,
+    );
+    await expect(updateEditor.locator('#entry-title')).toHaveValue('E2E Login');
+    await updateEditor.locator('#entry-title').fill('E2E Login Updated');
+    await updateEditor.locator('#entry-username').fill('alice+updated');
+    await updateEditor.locator('#entry-password').fill('updated password');
+    await updateEditor.locator('#entry-notes').fill('updated by the extension E2E test');
+    await updateEditor.locator('#attribute-editor summary').click();
+    await updateEditor.locator('.attribute-value').fill('e2e');
+    await updateEditor.locator('#save').click();
+    await updateEditor.waitForEvent('close');
+    await expect.poll(() => putRequests.length).toBe(2);
     expect(putRequests[1].ifMatch).toBe(putRequests[0].etag);
 
     const password = await sendExtensionMessage(unlockPopup, {
@@ -212,9 +224,15 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     });
     expect(password).toMatchObject({ ok: true, data: { password: 'updated password' } });
 
-    const deleted = await sendExtensionMessage(unlockPopup, { type: 'delete-entry', entryId });
-    expect(deleted).toMatchObject({ ok: true, data: { deleted: true, recycled: true } });
-    expect(putRequests).toHaveLength(3);
+    const deleteEditor = await context.newPage();
+    await deleteEditor.goto(
+      `chrome-extension://${extensionId}/src/editor/editor.html?entryId=${encodeURIComponent(entryId)}`,
+    );
+    await expect(deleteEditor.locator('#entry-title')).toHaveValue('E2E Login Updated');
+    deleteEditor.once('dialog', (dialog) => dialog.accept());
+    await deleteEditor.locator('#delete-entry').click();
+    await deleteEditor.waitForEvent('close');
+    await expect.poll(() => putRequests.length).toBe(3);
     expect(putRequests[2].ifMatch).toBe(putRequests[1].etag);
     const recycleBin = await sendExtensionMessage(unlockPopup, { type: 'recycle-bin' });
     expect(recycleBin.ok).toBe(true);
@@ -232,6 +250,25 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     const login = await context.newPage();
     await login.goto(`${baseUrl}/login`);
     await expect.poll(() => login.locator('[data-passdav-icon-host]').count()).toBeGreaterThanOrEqual(1);
+    const iconBox = await login.locator('[data-passdav-icon-host]').first().boundingBox();
+    expect(iconBox).toBeTruthy();
+    await login.mouse.click(iconBox.x + iconBox.width / 2, iconBox.y + iconBox.height / 2);
+    await expect(login.locator('input[name="username"]')).toHaveValue('alice+updated');
+    await expect(login.locator('input[name="password"]')).toHaveValue('updated password');
+
+    await login.locator('input[name="password"]').fill('password saved from banner');
+    await login.locator('button[type="submit"]').click();
+    await expect(login.locator('.passdav-banner')).toBeVisible();
+    await login.locator('.passdav-banner button', { hasText: /Update|更新/ }).click();
+    await expect.poll(() => putRequests.length).toBe(5);
+    const bannerPassword = await sendExtensionMessage(unlockPopup, {
+      type: 'entry-password',
+      entryId,
+    });
+    expect(bannerPassword).toMatchObject({
+      ok: true,
+      data: { password: 'password saved from banner' },
+    });
     const matching = await sendExtensionMessage(unlockPopup, { type: 'all-entries' });
     expect(matching.ok).toBe(true);
     expect(matching.data.entries.some(

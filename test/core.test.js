@@ -52,6 +52,7 @@ import {
 } from '../src/background/message-guards.js';
 import { createSerializedTaskQueue } from '../src/background/serialized-task-queue.js';
 import { createVaultSessionState } from '../src/background/vault-session-state.js';
+import { buildRedactedDiagnostics } from '../src/lib/diagnostics.js';
 import {
   createRuntimeMessenger,
   sendRuntimeData,
@@ -187,6 +188,39 @@ test('Vault session state keeps operation cancellation and write access consiste
   session.invalidateOperations();
   assert.equal(session.isCurrent(first), false);
   assert.throws(() => session.assertCurrent(first), /cancelled/);
+});
+
+test('diagnostics report useful state without connection or Vault identifiers', () => {
+  const report = buildRedactedDiagnostics({
+    manifest: { version: '1.2.3', manifest_version: 3 },
+    config: {
+      url: 'https://secret-user:secret-pass@private.example.com/webdav',
+      kdbxPath: 'personal/identity.kdbx',
+      keyfilePath: 'private/vault.keyx',
+      credentialStorage: 'session',
+      idleTimeoutSec: 900,
+      language: 'zh-CN',
+    },
+    session: { locked: false, readOnly: false },
+    hasWebdavAuth: true,
+    hasWebdavPermission: true,
+    quickUnlockAvailable: true,
+    generatedAt: '2026-08-10T00:00:00.000Z',
+  });
+  assert.equal(report.version, '1.2.3');
+  assert.equal(report.connection.protocol, 'https:');
+  assert.equal(report.connection.configured, true);
+  assert.equal(report.security.quickUnlockAvailable, true);
+  const serialized = JSON.stringify(report);
+  for (const secret of [
+    'private.example.com',
+    'secret-user',
+    'secret-pass',
+    'identity.kdbx',
+    'vault.keyx',
+  ]) {
+    assert.equal(serialized.includes(secret), false);
+  }
 });
 
 test('interface language defaults to Chinese and preserves English as an option', () => {

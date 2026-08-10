@@ -96,6 +96,9 @@ const ZH = Object.freeze({
   'Use a unique passphrase of at least 12 characters. Any configured keyfile remains required. A successful change locks PassDav and clears Quick Unlock.': '请使用至少 12 个字符的独立口令。已配置的密钥文件仍然必需。修改成功后 PassDav 会锁定并清除快速解锁。',
   'Change password & lock': '修改密码并锁定',
   'Save all settings': '保存全部设置',
+  'Copy diagnostics': '复制诊断信息',
+  'Copies a redacted report without URLs, usernames, passwords, entries, or key file data.': '复制不含网址、用户名、密码、条目或密钥文件数据的脱敏报告。',
+  'Redacted diagnostics copied.': '已复制脱敏诊断信息。',
   'Create a new database': '创建新数据库',
   'Creates only when the remote file does not exist': '仅在远端文件不存在时创建',
   'PassDav uses the connection currently entered under Settings and saves it first. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).': 'PassDav 会先保存“设置”中的连接信息，并且绝不会覆盖已有文件。新数据库使用 KDBX 4 和 Argon2id（64 MB、3 轮、并行度 2）。',
@@ -507,6 +510,12 @@ export function setLanguage(value) {
 
 export function getLanguage() {
   return activeLanguage;
+}
+
+export function hasTranslation(key, language = DEFAULT_LANGUAGE) {
+  if (language === 'en') return Boolean(EN[key] || key);
+  const english = EN[key] || key;
+  return Object.hasOwn(ZH, key) || Object.hasOwn(ZH, english);
 }
 
 export function tr(key, variables = {}) {

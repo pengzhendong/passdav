@@ -6,6 +6,7 @@ export const MSG = {
   // status / lifecycle
   GET_STATE: 'get-state', // -> { locked, configured, strategy, idleTimeoutSec }
   GET_LANGUAGE: 'get-language', // -> { language }
+  GET_DIAGNOSTICS: 'get-diagnostics', // trusted UI -> redacted runtime/config report
   UNLOCK: 'unlock', // { password, localKeyFile?:base64 } -> { ok }
   QUICK_UNLOCK: 'quick-unlock', // reuse the trusted session-derived key; no password
   CREATE_VAULT: 'create-vault', // { password, passwordConfirmation, name } -> create + upload without overwrite
