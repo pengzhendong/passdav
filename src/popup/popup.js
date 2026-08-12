@@ -489,7 +489,10 @@ async function onUnlock(e) {
     unlockRequestPending = false;
     if (!res?.ok) {
       await refresh();
-      showError(res?.error || (quickUnlockRequested ? 'Quick unlock expired; enter the master password.' : 'Unlock failed'));
+      showError(
+        res?.error || (quickUnlockRequested ? 'Quick unlock expired; enter the master password.' : 'Unlock failed'),
+        res?.errorDetails,
+      );
       return;
     }
     const quickUnlock = res?.data?.quickUnlock === true;
@@ -670,14 +673,22 @@ function showTimingStatus(text, hideAfterMs = 0) {
   }, hideAfterMs);
 }
 
-function showError(message) {
+function showError(message, technicalDetails = '') {
   $('#err').textContent = tr(message);
   $('#err').hidden = false;
+  const details = $('#unlock-error-details');
+  const detailText = $('#unlock-error-details-text');
+  detailText.textContent = technicalDetails || '';
+  details.hidden = !technicalDetails;
+  details.open = false;
 }
 
 function hideError() {
   $('#err').textContent = '';
   $('#err').hidden = true;
+  $('#unlock-error-details-text').textContent = '';
+  $('#unlock-error-details').hidden = true;
+  $('#unlock-error-details').open = false;
 }
 
 function showLockedNotice(message, tone = 'info', showSettings = false) {

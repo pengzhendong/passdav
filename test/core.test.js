@@ -242,18 +242,29 @@ test('unlock controller rejects non-KDBX data and unsafe Argon2 settings', () =>
     iterations: 41,
     parallelism: 2,
   }));
+  assert.doesNotThrow(() => assertBrowserSafeKdf({
+    name: 'Argon2d',
+    memoryKiB: 64 * 1024,
+    iterations: 97,
+    parallelism: 8,
+  }));
   assert.throws(() => assertBrowserSafeKdf({
     name: 'Argon2id',
     memoryKiB: 512 * 1024,
     iterations: 3,
     parallelism: 2,
-  }), /safe Argon2 limit/);
+  }), /freeze or crash/);
   assert.throws(() => assertBrowserSafeKdf({
     name: 'Argon2d',
     memoryKiB: 128 * 1024,
     iterations: 80,
     parallelism: 8,
-  }), /safe Argon2 limit/);
+  }), (error) => {
+    assert.equal(error.code, 'KDF_TOO_EXPENSIVE');
+    assert.match(error.message, /freeze or crash/);
+    assert.match(error.technicalDetails, /estimated work/);
+    return true;
+  });
 });
 
 test('interface language defaults to Chinese and preserves English as an option', () => {

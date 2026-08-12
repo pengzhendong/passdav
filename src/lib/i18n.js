@@ -278,6 +278,8 @@ const ZH = Object.freeze({
   'Save your WebDAV username and password first.': '请先保存 WebDAV 用户名和密码。',
   'Quick unlock expired; enter the master password.': '快速解锁已过期，请输入主密码。',
   'Unlock failed': '解锁失败',
+  'This Vault uses unlock settings that may freeze or crash this browser. Open it in KeePassXC, lower the key derivation strength under Database Settings → Security, save it, and upload it again.': '这个密码库的解锁强度设置得太高，当前浏览器可能会卡住或崩溃。请用 KeePassXC 打开它，在“数据库设置 → 安全”中降低密钥派生强度，保存并重新上传后再试。',
+  'Technical details': '技术详情',
   'Waiting for the previous Vault write to finish…': '正在等待前一次密码库写回完成…',
   'Syncing and unlocking the Vault…': '正在同步并解锁密码库…',
   'Downloading and unlocking the Vault…': '正在下载并解锁密码库…',

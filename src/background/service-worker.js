@@ -103,7 +103,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // All handlers are async; return true to keep the channel open.
   handle(msg, sender).then(
     (data) => sendResponse({ ok: true, data }),
-    (err) => sendResponse({ ok: false, error: tr(err?.message || String(err)) }),
+    (err) => sendResponse({
+      ok: false,
+      error: tr(err?.message || String(err)),
+      ...(err?.code ? { errorCode: err.code } : {}),
+      ...(err?.technicalDetails ? { errorDetails: err.technicalDetails } : {}),
+    }),
   );
   return true;
 });

@@ -463,6 +463,27 @@ button.ghost:hover {
   background: #fff;
   outline: none;
 }
+.error-details {
+  margin: -2px 0 0;
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.error-details summary {
+  width: fit-content;
+  cursor: pointer;
+  color: #475569;
+}
+.error-details code {
+  display: block;
+  margin-top: 5px;
+  padding: 6px 7px;
+  overflow-wrap: anywhere;
+  color: #475569;
+  background: #f8fafc;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 .entry-list-context {
   margin: 6px 10px 2px;
   color: var(--muted);

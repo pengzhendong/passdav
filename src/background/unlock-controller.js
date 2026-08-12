@@ -182,6 +182,7 @@ export async function unlockVault(msg, {
     discardPendingArgon2Session();
     if (cacheActivated && vaultSession.isCurrent(unlockGeneration)) await cred.lock();
     const detail = error?.message || String(error);
+    if (error?.code === 'KDF_TOO_EXPENSIVE') throw error;
     if (error?.code === 'InvalidKey') {
       throw new Error(
         `Unable to unlock KDBX: ${detail}. ` +
@@ -253,19 +254,46 @@ export function assertBrowserSafeKdf(kdf) {
   const memoryKiB = Number(kdf.memoryKiB);
   const iterations = Number(kdf.iterations);
   const parallelism = Number(kdf.parallelism);
-  const unsafe = !Number.isFinite(memoryKiB)
+  const limits = {
+    memoryKiB: 256 * 1024,
+    iterations: 100,
+    parallelism: 64,
+    workKiB: 8 * 1024 * 1024,
+  };
+  const invalid = !Number.isFinite(memoryKiB)
     || !Number.isFinite(iterations)
     || !Number.isFinite(parallelism)
-    || memoryKiB > 256 * 1024
-    || iterations > 100
-    || parallelism > 4
-    || memoryKiB * iterations > 8 * 1024 * 1024;
-  if (unsafe) {
-    throw new Error(
-      `KDBX ${describeKdf(kdf)} exceeds this browser extension's safe Argon2 limit. ` +
-      'Reduce the database KDF memory/iterations in KeePass or KeePassXC, save it, and upload the updated vault.',
-    );
+    || memoryKiB <= 0
+    || iterations <= 0
+    || parallelism <= 0;
+  const reasons = [];
+  if (!invalid) {
+    if (memoryKiB > limits.memoryKiB) reasons.push(`memory ${formatMiB(memoryKiB)} > ${formatMiB(limits.memoryKiB)}`);
+    if (iterations > limits.iterations) reasons.push(`iterations ${iterations} > ${limits.iterations}`);
+    if (parallelism > limits.parallelism) reasons.push(`parallelism ${parallelism} > ${limits.parallelism}`);
+    if (memoryKiB * iterations > limits.workKiB) {
+      reasons.push(`estimated work ${formatGiB(memoryKiB * iterations)} > ${formatGiB(limits.workKiB)}`);
+    }
   }
+  if (invalid || reasons.length) {
+    const error = new Error(
+      'This Vault uses unlock settings that may freeze or crash this browser. ' +
+      'Open it in KeePassXC, lower the key derivation strength under Database Settings → Security, save it, and upload it again.',
+    );
+    error.code = 'KDF_TOO_EXPENSIVE';
+    error.technicalDetails = invalid
+      ? `${describeKdf(kdf)} · invalid or unsupported parameters`
+      : `${describeKdf(kdf)} · ${reasons.join('; ')}`;
+    throw error;
+  }
+}
+
+function formatMiB(memoryKiB) {
+  return `${(memoryKiB / 1024).toFixed(0)} MB`;
+}
+
+function formatGiB(workKiB) {
+  return `${(workKiB / (1024 * 1024)).toFixed(1)} GB`;
 }
 
 function describeKdf(kdf) {
