@@ -7,12 +7,15 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/build-content.mjs",
+    "package": "npm run build && npm run package:built",
+    "package:built": "node scripts/package-release.mjs",
     "preview": "vite preview",
     "test": "node --test test/core.test.js",
     "test:i18n": "node scripts/check-i18n.mjs",
+    "test:release": "node scripts/check-release.mjs",
     "test:e2e": "npm run build && playwright test",
     "test:e2e:run": "playwright test",
-    "check": "npm test && npm run test:i18n && npm run build && npm run test:e2e:run"
+    "check": "npm test && npm run test:i18n && npm run test:release && npm run build && npm run test:e2e:run"
   },
   "dependencies": {
     "hash-wasm": "^4.12.0",

@@ -50,11 +50,29 @@ npm install
 npm run dev      # crxjs HMR — load dist/ as unpacked in chrome://extensions
 npm run test:e2e # real Chromium: unlock, inject fields, and exercise serialized WebDAV writes
 npm run check    # unit tests + production build + Chromium E2E
+npm run package  # build release/ ZIPs and SHA-256 checksums for sharing
 ```
 
 In Chrome: `chrome://extensions` → enable Developer mode → Load unpacked → select the `dist/` directory (crxjs writes there during dev).
 
 First open Settings to configure the WebDAV URL, vault path, and WebDAV credentials. The popup asks for the KDBX master password on a full unlock. While quick unlock is available, the same Unlock action can reuse the trusted session-derived key when the password field is left blank.
+
+## Releases and sharing
+
+`npm run package` creates three files under `release/`: an unpacked-extension ZIP, the corresponding GPL source ZIP, and `SHA256SUMS.txt`. Recipients unzip `PassDav-v*.zip`, open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the directory containing `manifest.json`.
+
+Verify the downloads from inside that directory with `cd release && shasum -a 256 -c SHA256SUMS.txt` (or an equivalent SHA-256 tool).
+
+To publish a durable GitHub Release, keep the versions in `package.json` and `manifest.config.js` identical, commit and push the change, then tag that exact commit:
+
+```bash
+git tag v0.2.5
+git push origin v0.2.5
+```
+
+The Release workflow verifies the tag/version pair, runs the complete test suite, builds both ZIPs and their checksums, and attaches them to the GitHub Release. Because this repository is private, only repository collaborators can download that Release directly; otherwise send them the generated files together.
+
+Developer-mode installations do not automatically update. Recipients must replace the extracted files and click **Reload** after each release. For ordinary Chrome users on macOS and Windows, unattended updates require Chrome Web Store distribution; externally hosted automatic updates are limited to Linux or managed enterprise environments. Do not add an unofficial `update_url` to the shared ZIP build.
 
 PassDav automatically detects login fields on HTTP(S) pages and shows its icon without requiring a toolbar click. Detection code can inspect form structure and the page URL, and can capture a trusted form submission to offer saving changed credentials, but it never receives the Vault, master password, TOTP Seed, WebDAV credentials, or a complete credential list. Extension-local storage is restricted to trusted extension contexts. A user-selected fill is authorized with a short-lived token bound to that page and frame.
 
