@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { extname, join } from 'node:path';
 import { hasTranslation } from '../src/lib/i18n.js';
 
 const sourceFiles = listFiles('*.js');
@@ -33,8 +33,18 @@ if (missing.length) {
 }
 
 function listFiles(pattern) {
-  const output = execFileSync('rg', ['--files', 'src', '-g', pattern], { encoding: 'utf8' }).trim();
-  return output ? output.split('\n') : [];
+  const extension = pattern.slice(1);
+  const files = [];
+  visit('src');
+  return files;
+
+  function visit(directory) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) visit(path);
+      else if (entry.isFile() && extname(entry.name) === extension) files.push(path);
+    }
+  }
 }
 
 function addHtmlKey(raw, file) {
