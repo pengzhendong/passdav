@@ -30,7 +30,7 @@ PassDav 是一个 Chromium 浏览器扩展。它从 WebDAV 读取兼容 KeePass 
 
 ## 为什么选择 PassDav？
 
-| | |
+| 能力 | 说明 |
 | --- | --- |
 | **数据属于你** | 一个标准 KDBX 文件，放在你控制的 WebDAV 上；无需 PassDav 账号，也不绑定专有云服务。 |
 | **直接自动填充** | 检测登录框和验证码框，支持多个账号选择，也能兼容 React、Vue 等现代网页。 |
@@ -74,7 +74,7 @@ npm run build
 
 ## 开始使用
 
-1. 将现有 KDBX 数据库放到支持 HTTPS 的 WebDAV 服务器上。a standards-compliant WebDAV server 是一个兼容选项。
+1. 将现有 KDBX 数据库放到任何兼容标准协议并支持 HTTPS 的 WebDAV 服务器上。
 2. 在 PassDav 设置中填写 WebDAV 地址、密码库路径、用户名和访问凭据。
 3. 如果数据库需要本地 `.key` 或 `.keyx` 文件，在**安全**页选择一次。
 4. 打开插件弹窗，输入 KDBX 主密码并解锁。

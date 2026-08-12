@@ -30,7 +30,7 @@ PassDav is a Chromium browser extension that opens a KeePass-compatible `.kdbx` 
 
 ## Why PassDav?
 
-| | |
+| Capability | Details |
 | --- | --- |
 | **Own your data** | Store one standard KDBX file on WebDAV you control—no PassDav account or proprietary cloud. |
 | **Autofill in place** | Detect login and TOTP fields, choose among matching accounts, and fill modern React/Vue forms. |
@@ -74,7 +74,7 @@ Then load the generated `dist/` directory as an unpacked extension.
 
 ## Getting started
 
-1. Put an existing KDBX database on an HTTPS WebDAV server. a standards-compliant WebDAV server is one compatible option.
+1. Put an existing KDBX database on any standards-compliant HTTPS WebDAV server.
 2. Enter its WebDAV URL, Vault path, username, and credential in PassDav Settings.
 3. If the database requires a local `.key` or `.keyx` file, select it once under **Security**.
 4. Open the popup, enter the KDBX master password, and unlock.
