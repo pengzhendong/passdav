@@ -66,8 +66,8 @@ Verify the downloads from inside that directory with `cd release && shasum -a 25
 To publish a durable GitHub Release, keep the versions in `package.json` and `manifest.config.js` identical, commit and push the change, then tag that exact commit:
 
 ```bash
-git tag v0.2.5
-git push origin v0.2.5
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 The Release workflow verifies the tag/version pair, runs the complete test suite, builds both ZIPs and their checksums, and attaches them to the GitHub Release. Because this repository is private, only repository collaborators can download that Release directly; otherwise send them the generated files together.
