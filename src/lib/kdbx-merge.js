@@ -1,4 +1,4 @@
-import * as kdbxweb from 'kdbxweb';
+import kdbxweb from './kdbxweb.js';
 
 export function analyzeKdbxThreeWayMerge(base, local, remote) {
   const rootId = local?.getDefaultGroup()?.uuid?.id;

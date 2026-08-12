@@ -61,7 +61,7 @@ import {
   STALE_WORKER_MESSAGE,
 } from '../src/lib/runtime-messaging.js';
 import { indexedDB as fakeIndexedDB } from 'fake-indexeddb';
-import * as kdbxweb from 'kdbxweb';
+import kdbxweb from '../src/lib/kdbxweb.js';
 import {
   deleteVaultBackup,
   getVaultBackup,
@@ -73,6 +73,12 @@ function readFixture(name) {
   const bytes = Buffer.from(FIXTURES[name], 'base64');
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
+
+test('kdbxweb exposes one stable API across CommonJS runtimes and browser bundlers', () => {
+  assert.equal(typeof kdbxweb.ProtectedValue.fromString, 'function');
+  assert.equal(typeof kdbxweb.Kdbx.load, 'function');
+  assert.equal(typeof kdbxweb.CryptoEngine, 'object');
+});
 
 test('background message guards bind privileged calls to trusted extension pages', () => {
   assert.equal(

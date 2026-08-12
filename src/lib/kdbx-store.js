@@ -1,7 +1,7 @@
 // Vault decrypt + entry query, backed by kdbxweb.
 // The decrypted db lives only in memory (service worker global); never persisted to disk.
 
-import * as kdbxweb from 'kdbxweb';
+import kdbxweb from './kdbxweb.js';
 import {
   KEEPASS_TOTP_FIELD_NAMES,
   computeTotp,

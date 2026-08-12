@@ -5,7 +5,7 @@
 // request or Emscripten runtime whose initialization can get stuck after the
 // worker is bundled.
 
-import * as kdbxweb from 'kdbxweb';
+import kdbxweb from './kdbxweb.js';
 import { argon2d, argon2id } from 'hash-wasm';
 
 let injected = false;
