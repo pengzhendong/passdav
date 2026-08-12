@@ -23,7 +23,15 @@ export async function readReleaseVersion() {
   return packageVersion;
 }
 
-export function assertReleaseTag(version, tag = process.env.GITHUB_REF_NAME) {
+export function assertReleaseTag(
+  version,
+  tag = process.env.GITHUB_REF_NAME,
+  refType = process.env.GITHUB_REF_TYPE,
+) {
+  // GitHub exposes GITHUB_REF_NAME for both branches and tags. Ordinary CI on
+  // master should verify file versions without treating "master" as a release
+  // tag; only tagged builds require the v<version> match.
+  if (refType && refType !== 'tag') return;
   if (tag && tag !== `v${version}`) {
     throw new Error(`Release tag ${tag} must match version v${version}`);
   }

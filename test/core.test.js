@@ -43,6 +43,7 @@ import { CREDENTIAL_STORAGE } from '../src/lib/messages.js';
 import { DEFAULT_LANGUAGE, normalizeLanguage, setLanguage, tr } from '../src/lib/i18n.js';
 import { generateKeePassKeyFile, keyFileNameFromVaultPath } from '../src/lib/keyfile-generator.js';
 import { readFileHandle, supportsPersistentFileHandles } from '../src/lib/local-keyfile-handle.js';
+import { assertReleaseTag } from '../scripts/release-version.mjs';
 import {
   boundedLocalKeyFileBase64,
   boundedString,
@@ -78,6 +79,12 @@ test('kdbxweb exposes one stable API across CommonJS runtimes and browser bundle
   assert.equal(typeof kdbxweb.ProtectedValue.fromString, 'function');
   assert.equal(typeof kdbxweb.Kdbx.load, 'function');
   assert.equal(typeof kdbxweb.CryptoEngine, 'object');
+});
+
+test('release tags are validated without mistaking a CI branch for a tag', () => {
+  assert.doesNotThrow(() => assertReleaseTag('0.1.1', 'master', 'branch'));
+  assert.doesNotThrow(() => assertReleaseTag('0.1.1', 'v0.1.1', 'tag'));
+  assert.throws(() => assertReleaseTag('0.1.1', 'v0.1.0', 'tag'), /must match version/);
 });
 
 test('background message guards bind privileged calls to trusted extension pages', () => {
