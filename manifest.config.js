@@ -5,7 +5,7 @@ import { defineDynamicResource } from '@crxjs/vite-plugin';
 export default {
   manifest_version: 3,
   name: 'PassDav',
-  version: '0.1.1',
+  version: '0.1.0',
   description: 'WebDAV-backed KeePass password manager for your browser.',
   minimum_chrome_version: '110',
   // Required for the packaged Argon2 WebAssembly module. This enables WASM

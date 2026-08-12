@@ -16,7 +16,7 @@
 
   <p>
     <a href="https://github.com/pengzhendong/passdav/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pengzhendong/passdav/actions/workflows/ci.yml/badge.svg"></a>
-    <a href="https://github.com/pengzhendong/passdav/releases"><img alt="Version 0.1.1" src="https://img.shields.io/badge/version-0.1.1-2da44e"></a>
+    <a href="https://github.com/pengzhendong/passdav/releases"><img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2da44e"></a>
     <img alt="Manifest V3" src="https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?logo=googlechrome&logoColor=white">
     <img alt="KDBX 4" src="https://img.shields.io/badge/KDBX-4-6f42c1">
     <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-24292f"></a>
@@ -132,8 +132,8 @@ The main components are:
 Keep the versions in `package.json` and `manifest.config.js` identical, commit them, and push a matching tag:
 
 ```bash
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 GitHub Actions verifies the version, runs the complete test suite, and publishes the extension ZIP, its corresponding GPL source ZIP, and `SHA256SUMS.txt`. Verify local artifacts with:

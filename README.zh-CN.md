@@ -16,7 +16,7 @@
 
   <p>
     <a href="https://github.com/pengzhendong/passdav/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pengzhendong/passdav/actions/workflows/ci.yml/badge.svg"></a>
-    <a href="https://github.com/pengzhendong/passdav/releases"><img alt="版本 0.1.1" src="https://img.shields.io/badge/version-0.1.1-2da44e"></a>
+    <a href="https://github.com/pengzhendong/passdav/releases"><img alt="版本 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2da44e"></a>
     <img alt="Manifest V3" src="https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?logo=googlechrome&logoColor=white">
     <img alt="KDBX 4" src="https://img.shields.io/badge/KDBX-4-6f42c1">
     <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-24292f"></a>
@@ -132,8 +132,8 @@ npm run package   # 生成安装包、对应源码包和 SHA-256 校验值
 保持 `package.json` 和 `manifest.config.js` 中的版本一致，提交后推送相同版本的标签：
 
 ```bash
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 GitHub Actions 会核对版本、运行完整测试，并发布插件 ZIP、对应的 GPL 源码 ZIP 和 `SHA256SUMS.txt`。本地校验方式：
