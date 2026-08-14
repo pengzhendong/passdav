@@ -20,6 +20,8 @@ let settingsDirty = false;
 let savedLanguage = DEFAULT_LANGUAGE;
 let generatedKeyFile = null;
 let generatedKeyFileName = '';
+let generatedKeyFileSource = '';
+let generatedKeyFileHandle = null;
 let rememberedUnlockKeyFileHandle = null;
 
 init();
@@ -43,7 +45,6 @@ async function init() {
   savedWebdavUser = cfg.webdavUser || '';
   $('#wd-user').value = savedWebdavUser;
   $('#language').addEventListener('change', changeLanguage);
-  $('#copy-diagnostics').addEventListener('click', copyDiagnostics);
 
   for (const control of document.querySelectorAll(
     '#url, #kdbxPath, #keyfilePath, #wd-user, #wd-pass, #credentialStorage, #idleTimeoutSec, #autoFillSingleTotp, #autoSubmit, #current-kdbx-pass, #changed-kdbx-pass, #confirm-changed-kdbx-pass',
@@ -61,6 +62,8 @@ async function init() {
   $('#recycle-list').addEventListener('click', onRecycleAction);
   $('#run-health-report').addEventListener('click', runHealthReport);
   $('#generate-keyfile').addEventListener('click', generateAndDownloadKeyFile);
+  $('#choose-new-keyfile').addEventListener('click', chooseNewKeyFile);
+  $('#new-keyfile-input').addEventListener('change', chooseNewKeyFileFallback);
   $('#discard-generated-keyfile').addEventListener('click', discardGeneratedKeyFile);
   $('#choose-unlock-keyfile').addEventListener('click', chooseRememberedUnlockKeyFile);
   $('#clear-unlock-keyfile').addEventListener('click', clearRememberedUnlockKeyFile);
@@ -69,38 +72,6 @@ async function init() {
     $('#choose-unlock-keyfile').focus();
   }
   await refreshBackups();
-}
-
-async function copyDiagnostics() {
-  const button = $('#copy-diagnostics');
-  button.disabled = true;
-  try {
-    const result = await send(MSG.GET_DIAGNOSTICS);
-    if (!result?.ok) throw new Error(result?.error || 'Unable to collect diagnostics');
-    await copyText(JSON.stringify(result.data, null, 2));
-    show('Redacted diagnostics copied.');
-  } catch (error) {
-    show(error?.message || 'Unable to copy diagnostics', 'error', 7000);
-  } finally {
-    button.disabled = false;
-  }
-}
-
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return;
-  } catch {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    const copied = document.execCommand('copy');
-    area.remove();
-    if (!copied) throw new Error('Clipboard access was denied');
-  }
 }
 
 async function chooseRememberedUnlockKeyFile() {
@@ -535,6 +506,7 @@ async function readVaultCredentialChange() {
 }
 
 async function changeVaultCredentials(credentialChange) {
+  const selectedKeyFileHandle = generatedKeyFileSource === 'selected' ? generatedKeyFileHandle : null;
   show('Verifying, backing up, and re-encrypting the database…', 'progress', 0);
   const res = await send(MSG.CHANGE_MASTER_PASSWORD, credentialChange);
   if (!res?.ok) {
@@ -545,16 +517,28 @@ async function changeVaultCredentials(credentialChange) {
   $('#current-kdbx-pass').value = '';
   $('#changed-kdbx-pass').value = '';
   $('#confirm-changed-kdbx-pass').value = '';
+  let rememberedNewKeyFile = false;
   if (credentialChange.keyFileBase64) {
     clearGeneratedKeyFile();
     await clearRememberedKeyFileHandle().catch(() => {});
     rememberedUnlockKeyFileHandle = null;
+    if (selectedKeyFileHandle) {
+      try {
+        await saveRememberedKeyFileHandle(selectedKeyFileHandle);
+        rememberedUnlockKeyFileHandle = selectedKeyFileHandle;
+        rememberedNewKeyFile = true;
+      } catch {
+        // The Vault update succeeded; the user can select the same file again.
+      }
+    }
     renderRememberedUnlockKeyFile();
   }
-  const success = credentialChange.keyFileBase64
-    ? credentialChange.newPassword
-      ? 'Master password and key file updated. The old encrypted Vault is in Backups. Select the downloaded key file above, then unlock with both new credentials.'
-      : 'Key file added. The old encrypted Vault is in Backups. Select the downloaded key file above, then unlock with your master password.'
+  const success = rememberedNewKeyFile
+    ? 'Database protection updated. The old encrypted Vault is in Backups. The selected key file is remembered for future unlocks.'
+    : credentialChange.keyFileBase64
+      ? credentialChange.newPassword
+        ? 'Master password and key file updated. The old encrypted Vault is in Backups. Select the new key file above, then unlock with both new credentials.'
+        : 'Key file added. The old encrypted Vault is in Backups. Select the new key file above, then unlock with your master password.'
     : 'Master password changed. The old encrypted Vault is in Backups. Unlock PassDav again with the new password.';
   show(success, 'success', 9000);
   await refreshBackups();
@@ -569,6 +553,7 @@ async function generateAndDownloadKeyFile() {
     clearGeneratedKeyFile();
     generatedKeyFile = bytes;
     generatedKeyFileName = keyFileNameFromVaultPath($('#kdbxPath').value);
+    generatedKeyFileSource = 'generated';
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/xml' }));
     const link = document.createElement('a');
     link.href = url;
@@ -576,6 +561,7 @@ async function generateAndDownloadKeyFile() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     renderGeneratedKeyFile();
+    markSettingsDirty();
     show('Key file generated and downloaded. Keep it safe, then save to add it to the Vault.', 'success', 6000);
   } catch (error) {
     show(error?.message || 'Unable to generate the key file.', 'error', 7000);
@@ -584,15 +570,65 @@ async function generateAndDownloadKeyFile() {
   }
 }
 
+async function chooseNewKeyFile() {
+  if (!supportsPersistentFileHandles(window)) {
+    $('#new-keyfile-input').click();
+    return;
+  }
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      multiple: false,
+      types: [{
+        description: tr('KeePass key file'),
+        accept: { 'application/octet-stream': ['.keyx', '.key'] },
+      }],
+    });
+    if (!handle) return;
+    const result = await readFileHandle(handle, { requestPermission: true });
+    if (!result.file) throw new Error('Permission to read the local key file was not granted');
+    await stageNewKeyFile(result.file, handle);
+  } catch (error) {
+    if (error?.name !== 'AbortError') show(error?.message || 'Local key file could not be read', 'error', 7000);
+  }
+}
+
+async function chooseNewKeyFileFallback(event) {
+  const input = event.currentTarget;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    await stageNewKeyFile(file);
+  } catch (error) {
+    show(error?.message || 'Local key file could not be read', 'error', 7000);
+  }
+}
+
+async function stageNewKeyFile(file, handle = null) {
+  assertLocalKeyFile(file);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  clearGeneratedKeyFile();
+  generatedKeyFile = bytes;
+  generatedKeyFileName = String(file.name || tr('Local key file')).slice(0, 256);
+  generatedKeyFileSource = 'selected';
+  generatedKeyFileHandle = handle;
+  renderGeneratedKeyFile();
+  markSettingsDirty();
+  show('Key file selected. Save all settings to add or replace it.', 'success', 6000);
+}
+
 function discardGeneratedKeyFile() {
   clearGeneratedKeyFile();
-  show('Generated key file discarded. The downloaded copy was not deleted.', 'success');
+  markSettingsDirty();
+  show('Pending key file discarded. Files on your computer were not deleted.', 'success');
 }
 
 function clearGeneratedKeyFile() {
   generatedKeyFile?.fill(0);
   generatedKeyFile = null;
   generatedKeyFileName = '';
+  generatedKeyFileSource = '';
+  generatedKeyFileHandle = null;
   renderGeneratedKeyFile();
 }
 
@@ -603,7 +639,7 @@ function renderGeneratedKeyFile() {
     ? tr('Ready to add: {name}', { name: generatedKeyFileName })
     : tr('Add or replace');
   $('#discard-generated-keyfile').hidden = !generatedKeyFile;
-  $('#generate-keyfile').textContent = tr(generatedKeyFile ? 'Generate again' : 'Generate .keyx');
+  $('#generate-keyfile').textContent = tr(generatedKeyFileSource === 'generated' ? 'Generate again' : 'Generate .keyx');
 }
 
 async function readRememberedUnlockKeyFileBase64() {

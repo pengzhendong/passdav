@@ -151,9 +151,6 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
       webdavCredentialsConfigured: true,
     });
     expect(JSON.stringify(diagnostics.data)).not.toContain(baseUrl);
-    await optionsPage.locator('#tab-settings').click();
-    await optionsPage.locator('#copy-diagnostics').click();
-    await expect(optionsPage.locator('#msg')).toContainText(/已复制|copied/i);
     await optionsPage.close();
 
     const unlockPopup = await context.newPage();

@@ -42,7 +42,6 @@
           </div>
 
           <div class="panel-footer">
-            <button id="copy-diagnostics" class="quiet-button" type="button" title="Copies a redacted report without URLs, usernames, passwords, entries, or key file data.">Copy diagnostics</button>
             <button id="save-config" data-action="save-config" type="button">Save all settings</button>
           </div>
         </div>
@@ -71,44 +70,52 @@
               </label>
             </div>
 
-            <div id="unlock-keyfile-setting" class="keyfile-generator-row unlock-keyfile-setting">
-              <div>
-                <strong>Local unlock key file <em>(optional)</em></strong>
-                <small id="unlock-keyfile-status">Not selected</small>
-              </div>
-              <div class="keyfile-generator-actions">
-                <button id="clear-unlock-keyfile" class="quiet-button" type="button" hidden>Clear</button>
-                <button id="choose-unlock-keyfile" class="compact-button" type="button">Choose and remember…</button>
-              </div>
-            </div>
-            <p class="hint unlock-keyfile-hint">PassDav remembers only Chrome's permission to this file, not its contents or master password. Select it once here, then unlock normally from the popup.</p>
-
-            <details class="security-details" open>
-              <summary>
+            <section class="security-details">
+              <div class="security-details-header">
                 <span>Database protection</span>
                 <small>Master password and local key file</small>
-              </summary>
-              <div class="security-details-body">
-                <p class="hint">PassDav verifies the current password, confirms the newly encrypted KDBX can be reopened, saves the old encrypted file under Backups, and uses the WebDAV ETag to prevent overwriting a newer remote version.</p>
-                <label><span>Current master password</span><input id="current-kdbx-pass" type="password" autocomplete="current-password" /></label>
-                <div class="keyfile-generator-row keyfile-single-row">
-                  <div>
-                    <strong>New local key file</strong>
-                    <small id="generated-keyfile-status" title="Generate a new key file to add or replace the Vault key file.">Add or replace</small>
-                  </div>
-                  <div class="keyfile-generator-actions">
-                    <button id="discard-generated-keyfile" class="quiet-button" type="button" hidden>Discard</button>
-                    <button id="generate-keyfile" class="compact-button" type="button">Generate .keyx</button>
-                  </div>
-                </div>
-                <p class="hint keyfile-safety-hint">The generated file is downloaded locally and kept only in this page until saving. PassDav never uploads or stores it. Keep a separate backup: the Vault cannot be opened without it after it is added.</p>
-                <div class="field-row">
-                  <label><span>New master password</span><input id="changed-kdbx-pass" type="password" autocomplete="new-password" /></label>
-                  <label><span>Confirm new master password</span><input id="confirm-changed-kdbx-pass" type="password" autocomplete="new-password" /></label>
-                </div>
-                <p class="create-warning">Leave both new password fields blank to keep the current master password. A successful credential change locks PassDav and clears Quick Unlock.</p>
               </div>
-            </details>
+              <div class="security-details-body">
+                <div class="security-subsection">
+                  <h3>Current unlock credentials</h3>
+                  <label><span>Current master password</span><input id="current-kdbx-pass" type="password" autocomplete="current-password" /></label>
+                  <div id="unlock-keyfile-setting" class="keyfile-generator-row">
+                    <div>
+                      <strong>Local unlock key file <em>(optional)</em></strong>
+                      <small id="unlock-keyfile-status">Not selected</small>
+                    </div>
+                    <div class="keyfile-generator-actions">
+                      <button id="clear-unlock-keyfile" class="quiet-button" type="button" hidden>Clear</button>
+                      <button id="choose-unlock-keyfile" class="compact-button" type="button">Choose and remember…</button>
+                    </div>
+                  </div>
+                  <p class="hint unlock-keyfile-hint">PassDav remembers only Chrome's permission to this file, not its contents or master password. Select it once here, then unlock normally from the popup.</p>
+                </div>
+
+                <div class="security-subsection">
+                  <h3>Change database protection</h3>
+                  <p class="hint">PassDav verifies the current password, confirms the newly encrypted KDBX can be reopened, saves the old encrypted file under Backups, and uses the WebDAV ETag to prevent overwriting a newer remote version.</p>
+                  <div class="keyfile-generator-row keyfile-single-row">
+                    <div>
+                      <strong>New local key file</strong>
+                      <small id="generated-keyfile-status" title="Choose or generate a key file to add or replace the Vault key file.">Add or replace</small>
+                    </div>
+                    <div class="keyfile-generator-actions">
+                      <button id="discard-generated-keyfile" class="quiet-button" type="button" hidden>Discard</button>
+                      <input id="new-keyfile-input" type="file" accept=".keyx,.key,application/octet-stream,application/xml,text/xml" hidden />
+                      <button id="choose-new-keyfile" class="quiet-button" type="button">Choose file…</button>
+                      <button id="generate-keyfile" class="compact-button" type="button">Generate .keyx</button>
+                    </div>
+                  </div>
+                  <p class="hint keyfile-safety-hint">The selected or generated key file is kept only in this page until saving. PassDav never uploads or stores the key file itself. Keep a separate backup: the Vault cannot be opened without it after it is added.</p>
+                  <div class="field-row">
+                    <label><span>New master password</span><input id="changed-kdbx-pass" type="password" autocomplete="new-password" /></label>
+                    <label><span>Confirm new master password</span><input id="confirm-changed-kdbx-pass" type="password" autocomplete="new-password" /></label>
+                  </div>
+                  <p class="create-warning">Leave both new password fields blank to keep the current master password. A successful credential change locks PassDav and clears Quick Unlock.</p>
+                </div>
+              </div>
+            </section>
           </div>
 
           <div class="panel-footer">

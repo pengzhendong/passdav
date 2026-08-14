@@ -264,7 +264,7 @@ label.switch-control > span:last-child {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.security-details summary {
+.security-details-header {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -273,18 +273,26 @@ label.switch-control > span:last-child {
   background: var(--panel);
   font-size: 11px;
   font-weight: 600;
-  cursor: pointer;
+  border-bottom: 1px solid var(--border);
 }
-.security-details summary small {
+.security-details-header small {
   color: var(--muted);
   font-size: 9px;
   font-weight: 400;
 }
-.security-details[open] summary {
-  border-bottom: 1px solid var(--border);
-}
 .security-details-body {
   padding: 11px 10px 12px;
+}
+.security-subsection h3 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.security-subsection + .security-subsection {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
 }
 .keyfile-generator-row {
   display: flex;
@@ -354,11 +362,8 @@ button.quiet-button:hover:not(:disabled) {
 .keyfile-safety-hint {
   margin-bottom: 9px;
 }
-.unlock-keyfile-setting {
-  margin-top: 10px;
-}
 .hint.unlock-keyfile-hint {
-  margin: 10px 1px;
+  margin: 7px 1px 0;
 }
 .security-details-body .create-warning {
   margin-bottom: 0;
