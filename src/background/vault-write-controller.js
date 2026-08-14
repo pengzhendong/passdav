@@ -77,9 +77,7 @@ export function createVaultWriteController({
       const confirmation = boundedString(msg.passwordConfirmation, 'KDBX password confirmation');
       const name = boundedString(msg.name || 'Passwords', 'database name').trim() || 'Passwords';
       if (password !== confirmation) throw new Error('The two KDBX passwords do not match');
-      if (Array.from(password).length < 12) {
-        throw new Error('Use a KDBX master password or passphrase with at least 12 characters');
-      }
+      if (!password) throw new Error('Enter a KDBX master password');
       if (Array.from(name).length > 128) throw new Error('Database name is too long');
 
       const cfg = await cred.getConfig();
@@ -147,9 +145,6 @@ export function createVaultWriteController({
       if (changesPassword) {
         if (newPassword !== confirmation) throw new Error('The two new master passwords do not match');
         if (currentPassword === newPassword) throw new Error('Choose a new master password');
-        if (Array.from(newPassword).length < 12) {
-          throw new Error('Use a new master password or passphrase with at least 12 characters');
-        }
       }
 
       await markActivity();

@@ -425,8 +425,8 @@ async function requestWebdavPermission(value) {
 async function createVault() {
   const password = $('#new-kdbx-pass').value;
   const confirmation = $('#confirm-kdbx-pass').value;
-  if (Array.from(password).length < 12) {
-    show('Use a master password or passphrase with at least 12 characters.', 'error');
+  if (!password) {
+    show('Enter a master password.', 'error');
     return;
   }
   if (password !== confirmation) {
@@ -478,10 +478,6 @@ async function readVaultCredentialChange() {
     return null;
   }
   if (changesPassword) {
-    if (Array.from(newPassword).length < 12) {
-      show('Use a new master password or passphrase with at least 12 characters.', 'error');
-      return null;
-    }
     if (newPassword !== confirmation) {
       show('The two new master passwords do not match.', 'error');
       return null;

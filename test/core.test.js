@@ -961,10 +961,10 @@ test('WebDAV three-way merge accepts disjoint changes and rejects same-entry cha
   store.clear();
 });
 
-test('master password change verifies the current password and produces a reopenable KDBX', async () => {
+test('short master passwords can create and re-encrypt a reopenable KDBX', async () => {
   await ensureArgon2();
-  const originalPassword = 'original test passphrase';
-  const newPassword = 'replacement test passphrase';
+  const originalPassword = 'old';
+  const newPassword = 'new';
   const created = await store.prepareNewVault(originalPassword, 'Password Change');
   store.activateVault(created);
   await assert.rejects(
