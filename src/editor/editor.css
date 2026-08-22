@@ -516,6 +516,10 @@ button:disabled {
   background: #fef2f2;
   border-color: #fecaca;
 }
+#attachment-status,
+#history-status {
+  margin-top: 8px;
+}
 #editor-status {
   position: fixed;
   right: 12px;

@@ -431,7 +431,7 @@ button.ghost:hover {
   line-height: 1.35;
 }
 #locked-notice {
-  margin: 12px 12px 0;
+  margin: 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
