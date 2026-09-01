@@ -809,6 +809,31 @@ test('KDBX store reads fields, supports keyfiles, and serializes ArrayBuffer', a
   await store.setEntryTotp(addedId, 'JBSWY3DPEHPK3PXP');
   assert.equal(store.getAllEntrySummaries().find((entry) => entry.id === addedId)?.hasTotp, true);
   assert.match((await store.getTotpForEntry(addedId)).code, /^\d{6}$/);
+  const clonedId = await store.cloneEntry(addedId, {
+    title: 'cloned entry',
+    username: 'clone-user',
+    url: 'https://clone.example/account',
+    additionalUrls: ['https://signin.clone.example/login'],
+    notes: 'Changed before creating the clone',
+    groupId: edited.groupId,
+    attributes: store.getEntryAdditionalAttributes(addedId),
+  });
+  const cloned = store.getEntryById(clonedId);
+  assert.notEqual(clonedId, addedId);
+  assert.equal(cloned.title, 'cloned entry');
+  assert.equal(cloned.username, 'clone-user');
+  assert.equal(cloned.password, 'changed secret', 'the source password is copied inside the store');
+  assert.equal(cloned.totp, 'JBSWY3DPEHPK3PXP');
+  assert.equal(cloned.url, 'https://clone.example');
+  assert.deepEqual(cloned.additionalUrls, ['https://signin.clone.example']);
+  assert.equal(cloned.notes, 'Changed before creating the clone');
+  assert.deepEqual(store.getEntryAdditionalAttributes(clonedId), [
+    { name: 'Account ID', value: '12345', protected: false },
+    { name: 'Recovery PIN', value: '9876', protected: true },
+  ]);
+  assert.equal(store.getEntryMetadata(clonedId).attachments[0].name, 'recovery.txt');
+  assert.equal(store.getEntryMetadata(clonedId).historyCount, 0);
+  assert.ok(store.getEntryMetadata(addedId).historyCount > 0, 'the source history remains untouched');
   const saved = await store.serializeVault();
   assert.equal(saved.buffer instanceof ArrayBuffer, true);
   assert.ok(saved.buffer.byteLength > 0);

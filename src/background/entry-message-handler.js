@@ -14,6 +14,7 @@ const ENTRY_MESSAGE_TYPES = new Set([
   MSG.GET_ENTRY_EDITOR_DATA,
   MSG.GET_ENTRY_CREATE_DATA,
   MSG.CREATE_ENTRY_DETAILS,
+  MSG.CLONE_ENTRY_DETAILS,
   MSG.UPDATE_ENTRY_DETAILS,
   MSG.DELETE_ENTRY,
   MSG.GET_RECYCLE_BIN,
@@ -91,6 +92,26 @@ export async function handleEntryMessage(msg, sender, {
         },
       );
       return { created: true, entryId: id };
+    }
+
+    case MSG.CLONE_ENTRY_DETAILS: {
+      const sourceEntryId = boundedString(msg.sourceEntryId, 'source entry id');
+      const fields = normalizedEntryFields(msg);
+      if (msg.passwordChanged === true) fields.password = boundedString(msg.password, 'password');
+      const totpAction = msg.totpAction || 'keep';
+      if (!['keep', 'set', 'remove'].includes(totpAction)) throw new Error('Invalid TOTP action');
+      if (totpAction === 'remove') fields.totp = '';
+      if (totpAction === 'set') fields.totp = normalizedTotp(msg.totpValue);
+      const writeRequestId = msg.writeRequestId === undefined
+        ? ''
+        : boundedString(msg.writeRequestId, 'write request id');
+      const id = await queueVaultWrite(
+        () => store.cloneEntry(sourceEntryId, fields),
+        {
+          onMutated: (entryId) => notifyVaultWriteStatus(writeRequestId, 'accepted', { entryId }),
+        },
+      );
+      return { cloned: true, entryId: id };
     }
 
     case MSG.UPDATE_ENTRY_DETAILS: {

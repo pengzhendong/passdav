@@ -23,6 +23,7 @@ export const MSG = {
   GET_ENTRY_EDITOR_DATA: 'entry-editor-data', // { entryId } -> editor fields (including masked TOTP config) + groups, extension UI only
   GET_ENTRY_CREATE_DATA: 'entry-create-data', // -> groups for the trusted manual new-entry editor
   CREATE_ENTRY_DETAILS: 'create-entry-details', // complete trusted-UI entry creation + encrypted WebDAV write
+  CLONE_ENTRY_DETAILS: 'clone-entry-details', // clone an entry with edits while keeping secrets inside the service worker
   UPDATE_ENTRY_DETAILS: 'update-entry-details', // edit title/user/password/url/group, extension UI only
   DELETE_ENTRY: 'delete-entry', // { entryId } -> move entry to the KDBX recycle bin + encrypted WebDAV write
   GET_RECYCLE_BIN: 'recycle-bin', // -> recycled entry summaries, extension UI only

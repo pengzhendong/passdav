@@ -7,7 +7,7 @@ const $ = (selector) => document.querySelector(selector);
 const send = createRuntimeMessenger({ staleWorkerMessage: STALE_WORKER_MESSAGE });
 const searchParams = new URLSearchParams(location.search);
 const entryId = searchParams.get('entryId') || '';
-const createMode = searchParams.get('mode') === 'new';
+let editorMode = searchParams.get('mode') === 'new' ? 'new' : 'edit';
 const initialUrl = searchParams.get('url') || '';
 let entry = null;
 let initialTotpValue = '';
@@ -29,9 +29,15 @@ chrome.runtime.onMessage.addListener((message) => {
       || message.requestId !== activeWriteRequestId) return;
   formDirty = false;
   allowWindowClose = true;
-  showStatus('Entry added. Syncing in background…');
+  showStatus(editorMode === 'clone'
+    ? 'Cloned entry added. Syncing in background…'
+    : 'Entry added. Syncing in background…');
   setTimeout(closeWindow, 120);
 });
+
+function isCreatingEntry() {
+  return editorMode === 'new' || editorMode === 'clone';
+}
 
 function setupEditorWindowSizing() {
   scheduleEditorWindowResize();
@@ -97,6 +103,7 @@ async function init() {
   $('#entry-form').addEventListener('change', markFormDirty);
   $('#cancel').addEventListener('click', requestClose);
   $('#delete-entry').addEventListener('click', deleteEntry);
+  $('#clone-entry').addEventListener('click', beginClone);
   $('#attribute-add').addEventListener('click', addAttribute);
   $('#attachment-add').addEventListener('click', () => $('#attachment-file').click());
   $('#attachment-file').addEventListener('change', addAttachments);
@@ -106,7 +113,7 @@ async function init() {
   $('#entry-totp').addEventListener('input', onTotpInput);
   window.addEventListener('beforeunload', warnBeforeUnsavedClose);
 
-  if (createMode) {
+  if (editorMode === 'new') {
     const result = await send(MSG.GET_ENTRY_CREATE_DATA);
     if (!result?.ok) {
       showStatus(result?.error || 'Unable to prepare a new entry.', 'error');
@@ -129,6 +136,7 @@ async function init() {
     $('#tab-history').hidden = true;
     $('#tab-details').hidden = true;
     $('#delete-entry').hidden = true;
+    $('#clone-entry').hidden = true;
     $('#attachment-editor').hidden = true;
     renderEntry(entry, result.data?.groups || [], [], null, []);
     formDirty = true;
@@ -173,7 +181,7 @@ function suggestedTitle(url) {
 
 function activateEditorTab(name, { focus = false } = {}) {
   if (!['edit', 'history', 'details'].includes(name)) return;
-  if (createMode && name !== 'edit') return;
+  if (isCreatingEntry() && name !== 'edit') return;
   tabScrollPositions[activeTab] = window.scrollY;
   activeTab = name;
   for (const tab of document.querySelectorAll('[role="tab"]')) {
@@ -203,19 +211,11 @@ function onTabKeydown(event) {
 
 function renderEntry(value, groups, attributes, metadata, history) {
   const title = value.title || tr('untitled');
-  document.title = createMode ? tr('PassDav — New entry') : tr('editTitle', { title });
+  document.title = editorMode === 'new' ? tr('PassDav — New entry') : tr('editTitle', { title });
   $('#entry-title').value = value.title || '';
   $('#entry-username').value = value.username || '';
   $('#entry-password').value = '';
-  $('#entry-password').placeholder = createMode
-    ? tr('Enter or paste a password')
-    : value.hasPassword
-      ? tr('Leave blank to keep the current password')
-      : tr('Enter a password, or leave blank');
-  $('#entry-password-label').textContent = tr(createMode ? 'Password' : 'New password');
-  $('#entry-password-help').textContent = createMode
-    ? tr('The password is sent only to the trusted extension service worker for KDBX encryption.')
-    : tr('The current password is never loaded into this window.');
+  updatePasswordPresentation(value);
   $('#entry-url').value = value.url || '';
   $('#entry-notes').value = value.notes || '';
 
@@ -236,6 +236,44 @@ function renderEntry(value, groups, attributes, metadata, history) {
   renderHistory(history || []);
   renderAttachments(metadata?.attachments || []);
   $('#entry-title').focus();
+}
+
+function updatePasswordPresentation(value = entry) {
+  if (editorMode === 'new') {
+    $('#entry-password').placeholder = tr('Enter or paste a password');
+    $('#entry-password-label').textContent = tr('Password');
+    $('#entry-password-help').textContent = tr(
+      'The password is sent only to the trusted extension service worker for KDBX encryption.',
+    );
+    return;
+  }
+  const hasPassword = value?.hasPassword === true;
+  $('#entry-password').placeholder = editorMode === 'clone'
+    ? tr(hasPassword ? 'Leave blank to copy the original password' : 'Enter a password, or leave blank')
+    : tr(hasPassword ? 'Leave blank to keep the current password' : 'Enter a password, or leave blank');
+  $('#entry-password-label').textContent = tr('New password');
+  $('#entry-password-help').textContent = tr(editorMode === 'clone'
+    ? 'The original password is copied securely without loading it into this window.'
+    : 'The current password is never loaded into this window.');
+}
+
+function beginClone() {
+  if (editorMode !== 'edit' || !entry?.id) return;
+  editorMode = 'clone';
+  activateEditorTab('edit');
+  $('#tab-edit').textContent = tr('Clone entry');
+  $('#tab-history').hidden = true;
+  $('#tab-details').hidden = true;
+  $('#delete-entry').hidden = true;
+  $('#clone-entry').hidden = true;
+  $('#attachment-editor').hidden = true;
+  $('#save').textContent = tr('Create clone');
+  document.title = tr('PassDav — Clone entry');
+  updatePasswordPresentation();
+  formDirty = true;
+  $('#entry-title').focus();
+  $('#entry-title').select();
+  scheduleEditorWindowResize();
 }
 
 function renderAttachments(attachments) {
@@ -723,30 +761,46 @@ async function saveEntry(event) {
       url: $('#entry-url').value.trim(),
       // Keep legacy KP2A_URL* values intact without exposing a confusing
       // advanced editor. New entries use only their primary URL.
-      additionalUrls: createMode ? [] : entry.additionalUrls || [],
+      additionalUrls: editorMode === 'new' ? [] : entry.additionalUrls || [],
       notes: $('#entry-notes').value,
       groupId: $('#entry-group').value,
       attributes: collectAttributes(),
       totpValue,
     };
-    activeWriteRequestId = createMode ? crypto.randomUUID() : '';
-    const result = createMode
-      ? await send(MSG.CREATE_ENTRY_DETAILS, { ...fields, writeRequestId: activeWriteRequestId })
-      : await send(MSG.UPDATE_ENTRY_DETAILS, {
+    activeWriteRequestId = isCreatingEntry() ? crypto.randomUUID() : '';
+    let result;
+    if (editorMode === 'new') {
+      result = await send(MSG.CREATE_ENTRY_DETAILS, { ...fields, writeRequestId: activeWriteRequestId });
+    } else if (editorMode === 'clone') {
+      result = await send(MSG.CLONE_ENTRY_DETAILS, {
+        ...fields,
+        sourceEntryId: entry.id,
+        passwordChanged: password.length > 0,
+        totpAction,
+        writeRequestId: activeWriteRequestId,
+      });
+    } else {
+      result = await send(MSG.UPDATE_ENTRY_DETAILS, {
         ...fields,
         entryId: entry.id,
         passwordChanged: password.length > 0,
         totpAction,
       });
+    }
     if (!result?.ok) {
-      throw new Error(result?.error || (createMode ? 'Unable to create the entry.' : 'Unable to update the entry.'));
+      const fallback = editorMode === 'clone'
+        ? 'Unable to clone the entry.'
+        : editorMode === 'new' ? 'Unable to create the entry.' : 'Unable to update the entry.';
+      throw new Error(result?.error || fallback);
     }
     $('#entry-password').value = '';
     $('#entry-totp').value = '';
     setTotpVisibility(false);
-    showStatus(createMode
-      ? 'Entry created and synced.'
-      : result.data?.updated === false ? 'No changes to save.' : 'Entry updated and synced.');
+    showStatus(editorMode === 'clone'
+      ? 'Entry cloned and synced.'
+      : editorMode === 'new'
+        ? 'Entry created and synced.'
+        : result.data?.updated === false ? 'No changes to save.' : 'Entry updated and synced.');
     formDirty = false;
     allowWindowClose = true;
     setTimeout(closeWindow, 180);
@@ -758,7 +812,7 @@ async function saveEntry(event) {
 }
 
 async function deleteEntry() {
-  if (createMode || !entry?.id) return;
+  if (isCreatingEntry() || !entry?.id) return;
   const label = entry.title || entry.username || 'this entry';
   if (!confirm(tr('moveToRecycle', { name: label }))) return;
   const restoreControls = lockEditorControls();

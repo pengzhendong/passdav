@@ -221,6 +221,32 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     });
     expect(password).toMatchObject({ ok: true, data: { password: 'updated password' } });
 
+    const cloneEditor = await context.newPage();
+    await cloneEditor.goto(
+      `chrome-extension://${extensionId}/src/editor/editor.html?entryId=${encodeURIComponent(entryId)}`,
+    );
+    await expect(cloneEditor.locator('#entry-title')).toHaveValue('E2E Login Updated');
+    await cloneEditor.locator('#clone-entry').click();
+    await expect(cloneEditor.locator('#tab-history')).toBeHidden();
+    await expect(cloneEditor.locator('#tab-details')).toBeHidden();
+    await expect(cloneEditor.locator('#attachment-editor')).toBeHidden();
+    await expect(cloneEditor.locator('#entry-password')).toHaveValue('');
+    await cloneEditor.locator('#entry-title').fill('E2E Login Clone');
+    await cloneEditor.locator('#entry-username').fill('alice+clone');
+    await cloneEditor.locator('#entry-url').fill('https://clone.example/login');
+    await cloneEditor.locator('#save').click();
+    await cloneEditor.waitForEvent('close');
+    await expect.poll(() => putRequests.length).toBe(3);
+    expect(putRequests[2].ifMatch).toBe(putRequests[1].etag);
+    const entriesAfterClone = await sendExtensionMessage(unlockPopup, { type: 'all-entries' });
+    const clonedSummary = entriesAfterClone.data.entries.find((item) => item.username === 'alice+clone');
+    expect(clonedSummary).toBeTruthy();
+    const clonedPassword = await sendExtensionMessage(unlockPopup, {
+      type: 'entry-password',
+      entryId: clonedSummary.id,
+    });
+    expect(clonedPassword).toMatchObject({ ok: true, data: { password: 'updated password' } });
+
     const deleteEditor = await context.newPage();
     await deleteEditor.goto(
       `chrome-extension://${extensionId}/src/editor/editor.html?entryId=${encodeURIComponent(entryId)}`,
@@ -229,8 +255,8 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     deleteEditor.once('dialog', (dialog) => dialog.accept());
     await deleteEditor.locator('#delete-entry').click();
     await deleteEditor.waitForEvent('close');
-    await expect.poll(() => putRequests.length).toBe(3);
-    expect(putRequests[2].ifMatch).toBe(putRequests[1].etag);
+    await expect.poll(() => putRequests.length).toBe(4);
+    expect(putRequests[3].ifMatch).toBe(putRequests[2].etag);
     const recycleBin = await sendExtensionMessage(unlockPopup, { type: 'recycle-bin' });
     expect(recycleBin.ok).toBe(true);
     expect(recycleBin.data.entries.some((entry) => entry.id === entryId)).toBe(true);
@@ -240,8 +266,8 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
       entryId,
     });
     expect(restored).toMatchObject({ ok: true, data: { restored: true } });
-    expect(putRequests).toHaveLength(4);
-    expect(putRequests[3].ifMatch).toBe(putRequests[2].etag);
+    expect(putRequests).toHaveLength(5);
+    expect(putRequests[4].ifMatch).toBe(putRequests[3].etag);
     expect(putRequests.every((request) => request.size > 0)).toBe(true);
 
     const login = await context.newPage();
@@ -257,7 +283,7 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await login.locator('button[type="submit"]').click();
     await expect(login.locator('.passdav-banner')).toBeVisible();
     await login.locator('.passdav-banner button', { hasText: /Update|更新/ }).click();
-    await expect.poll(() => putRequests.length).toBe(5);
+    await expect.poll(() => putRequests.length).toBe(6);
     const bannerPassword = await sendExtensionMessage(unlockPopup, {
       type: 'entry-password',
       entryId,

@@ -921,6 +921,68 @@ export async function addEntry(fields) {
   return id;
 }
 
+function cloneCustomData(customData) {
+  if (!customData) return undefined;
+  return new Map(Array.from(customData, ([name, item]) => [name, {
+    value: item?.value,
+    ...(item?.lastModified ? { lastModified: new Date(item.lastModified) } : {}),
+  }]));
+}
+
+/**
+ * Clone an entry without exposing its password or attachments to an extension
+ * page. The new entry keeps reusable KDBX data but receives a fresh identity,
+ * timestamps, location, and empty history.
+ *
+ * Undefined password/TOTP values mean "copy from the source". Other editable
+ * fields are supplied by the trusted editor so the user can change the draft
+ * before it is created.
+ *
+ * @param {string} sourceEntryId
+ * @param {{title:string,username:string,password?:string,url:string,additionalUrls:string[],notes:string,groupId:string,totp?:string,attributes:Array<{name:string,value:string,protected:boolean}>}} fields
+ * @returns {Promise<string>} the cloned entry id
+ */
+export async function cloneEntry(sourceEntryId, fields) {
+  if (!db || !credentials) throw new Error('Vault not loaded');
+  const source = getRawEntryById(sourceEntryId);
+  if (!source || groupIsInRecycleBin(source.parentGroup)) throw new Error('Source entry not found');
+  const targetGroup = fields.groupId ? getRawGroupById(fields.groupId) : source.parentGroup;
+  if (!targetGroup || groupIsInRecycleBin(targetGroup)) throw new Error('Target group not found');
+
+  // Validate everything before inserting the new entry so malformed editor
+  // data cannot leave a partial clone in the in-memory Vault.
+  const attributes = validateAdditionalAttributes(fields.attributes);
+  const url = normalizeStoredUrl(fields.url);
+  const additionalUrls = normalizedAdditionalUrls(fields.additionalUrls, url);
+
+  const cloned = db.createEntry(targetGroup);
+  const freshUuid = cloned.uuid;
+  const freshTimes = cloned.times;
+  cloned.copyFrom(source);
+  cloned.uuid = freshUuid;
+  cloned.times = freshTimes;
+  cloned.parentGroup = targetGroup;
+  cloned.previousParentGroup = undefined;
+  cloned.history = [];
+  cloned._editState = undefined;
+  cloned.customData = cloneCustomData(source.customData);
+  cloned.qualityCheck = source.qualityCheck;
+
+  setField(cloned, 'Title', fields.title || url || 'New entry');
+  setField(cloned, 'UserName', fields.username || '');
+  if (fields.password !== undefined) setField(cloned, 'Password', fields.password);
+  setField(cloned, 'URL', url);
+  replaceAdditionalUrls(cloned, additionalUrls);
+  setField(cloned, 'Notes', fields.notes || '');
+  if (fields.totp !== undefined) {
+    for (const key of KEEPASS_TOTP_FIELD_NAMES) deleteField(cloned, key);
+    if (fields.totp) setField(cloned, 'otp', fields.totp);
+  }
+  replaceAdditionalAttributes(cloned, attributes);
+  invalidateEntryIndex();
+  return cloned.uuid.id;
+}
+
 /** Move an entry to the KeePass recycle bin, creating it when necessary. */
 export async function deleteEntryToRecycleBin(entryId) {
   if (!db || !credentials) throw new Error('Vault not loaded');
