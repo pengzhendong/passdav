@@ -1169,6 +1169,7 @@ test('WebDAV credentials can stay session-only or migrate to persistent extensio
     kdbxPath: 'vault.kdbx',
     idleTimeoutSec: 900,
   };
+  assert.equal((await credentials.getConfig()).credentialStorage, CREDENTIAL_STORAGE.LOCAL);
   await credentials.saveConfig({ ...base, credentialStorage: CREDENTIAL_STORAGE.SESSION });
   await credentials.saveCredential({ user: 'alice', pass: 'secret' });
   assert.deepEqual(session['passdav:session-cred'], { user: 'alice', pass: 'secret' });

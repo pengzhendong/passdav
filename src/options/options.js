@@ -41,7 +41,7 @@ async function init() {
   $('#idleTimeoutSec').value = cfg.idleTimeoutSec || 900;
   $('#autoFillSingleTotp').checked = cfg.autoFillSingleTotp === true;
   $('#autoSubmit').checked = cfg.autoSubmit === true;
-  $('#credentialStorage').value = cfg.credentialStorage || 'session';
+  $('#credentialStorage').value = cfg.credentialStorage || 'local';
   savedWebdavUser = cfg.webdavUser || '';
   $('#wd-user').value = savedWebdavUser;
   $('#language').addEventListener('change', changeLanguage);

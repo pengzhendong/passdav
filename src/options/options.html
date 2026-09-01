@@ -53,10 +53,10 @@
               <span>Unlock and autofill behavior</span>
             </div>
             <div class="security-field-row">
-              <label><span>Credential storage</span><select id="credentialStorage"><option value="session">This browser session (recommended)</option><option value="local">Persist in this browser profile</option></select></label>
+              <label><span>Credential storage</span><select id="credentialStorage"><option value="local">Persist in this browser profile (default)</option><option value="session">This browser session</option></select></label>
               <label><span>Idle lock timeout <em>(seconds; minimum 60)</em></span><input id="idleTimeoutSec" type="number" min="60" step="60" /></label>
             </div>
-            <p class="hint">Session credentials disappear when Chrome fully exits or the extension reloads. The master password is never saved; Quick Unlock keeps only the Argon2 result until the idle timeout, explicit lock, extension reload, or browser restart.</p>
+            <p class="hint">Persistent WebDAV credentials remain in this Chrome profile until cleared or the extension is removed. Session credentials disappear when Chrome fully exits or the extension reloads. The master password is never saved; Quick Unlock keeps only the Argon2 result until the idle timeout, explicit lock, extension reload, or browser restart.</p>
             <div class="switch-grid">
               <label class="switch-control">
                 <input id="autoFillSingleTotp" type="checkbox" />

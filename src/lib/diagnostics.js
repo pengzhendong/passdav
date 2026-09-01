@@ -21,7 +21,7 @@ export function buildRedactedDiagnostics({
       webdavPermissionGranted: Boolean(hasWebdavPermission),
     },
     security: {
-      credentialStorage: config.credentialStorage || 'session',
+      credentialStorage: config.credentialStorage || 'local',
       idleTimeoutSec: Number(config.idleTimeoutSec) || null,
       quickUnlockAvailable: Boolean(quickUnlockAvailable),
       autoFillSingleTotp: config.autoFillSingleTotp === true,

@@ -1,6 +1,7 @@
 // Credential lifecycle for the WebDAV account.
-// WebDAV credentials are connection settings and are persisted in
-// chrome.storage.local. The popup asks only for the KDBX master password.
+// WebDAV credentials are connection settings. They persist in
+// chrome.storage.local by default, with chrome.storage.session available as a
+// more ephemeral option. The popup asks only for the KDBX master password.
 //
 // The kdbx master password is NEVER persisted; it lives in SW memory only for
 // the duration of an unlock session and is wiped on lock.
@@ -25,14 +26,14 @@ const DEFAULT_CONFIG = {
   kdbxPath: '',
   keyfilePath: '',
   strategy: STRATEGY.REMEMBER,
-  credentialStorage: CREDENTIAL_STORAGE.SESSION,
+  credentialStorage: CREDENTIAL_STORAGE.LOCAL,
   idleTimeoutSec: DEFAULT_IDLE_TIMEOUT_SEC,
   autoSubmit: false,
   autoFillSingleTotp: false,
   language: DEFAULT_LANGUAGE,
 };
 
-function normalizeConfig(cfg = {}, existing = true) {
+function normalizeConfig(cfg = {}) {
   if (!cfg || typeof cfg !== 'object') cfg = {};
   const timeout = Number(cfg.idleTimeoutSec);
   return {
@@ -43,11 +44,11 @@ function normalizeConfig(cfg = {}, existing = true) {
     // credential fields in the popup. Migrate all configurations to the
     // settings-only model.
     strategy: STRATEGY.REMEMBER,
-    // Preserve legacy installations, which already persisted credentials.
-    // Fresh configurations default to browser-session-only storage.
+    // Persistent storage is the usability-focused default. Existing explicit
+    // session choices remain unchanged.
     credentialStorage: Object.values(CREDENTIAL_STORAGE).includes(cfg.credentialStorage)
       ? cfg.credentialStorage
-      : existing ? CREDENTIAL_STORAGE.LOCAL : CREDENTIAL_STORAGE.SESSION,
+      : DEFAULT_CONFIG.credentialStorage,
     idleTimeoutSec: Number.isFinite(timeout) && timeout >= 60
       ? Math.min(Math.floor(timeout), 24 * 60 * 60)
       : DEFAULT_CONFIG.idleTimeoutSec,
@@ -61,7 +62,7 @@ function normalizeConfig(cfg = {}, existing = true) {
 /** @returns {Promise<Config>} */
 export async function getConfig() {
   const { [KEY_CONFIG]: cfg } = await chrome.storage.local.get(KEY_CONFIG);
-  const normalized = normalizeConfig(cfg, Boolean(cfg));
+  const normalized = normalizeConfig(cfg);
   setLanguage(normalized.language);
   idleTimeoutSec = normalized.idleTimeoutSec;
   return normalized;
@@ -71,7 +72,7 @@ export async function getConfig() {
 export async function saveConfig(cfg) {
   const previous = await getConfig();
   const currentCredential = (await readCredential(previous.credentialStorage)) || memCred;
-  const normalized = normalizeConfig(cfg, true);
+  const normalized = normalizeConfig(cfg);
   await chrome.storage.local.set({ [KEY_CONFIG]: normalized });
   setLanguage(normalized.language);
   idleTimeoutSec = normalized.idleTimeoutSec;
