@@ -36,6 +36,8 @@ let popupToastTimer = null;
 let localKeyFileHandle = null;
 let localKeyFilePermission = 'unknown';
 let localKeyFileRemembered = false;
+const passwordPreviews = new Set();
+const PASSWORD_EYE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>';
 const persistentFileHandlesSupported = supportsPersistentFileHandles(window);
 const COLLAPSED_GROUPS_KEY = 'passdav:collapsed-groups';
 const PASSWORD_GENERATOR_OPTIONS_KEY = 'passdav:password-generator-options';
@@ -94,6 +96,7 @@ async function init() {
     window.close();
   });
   $('#lock-btn').addEventListener('click', () => {
+    clearPasswordPreviews();
     unlockAttemptId += 1;
     unlockRequestPending = false;
     void send(MSG.LOCK).then(refresh);
@@ -106,6 +109,10 @@ async function init() {
   $('#remember-local-keyfile').addEventListener('change', onRememberLocalKeyFileChange);
   $('#search').addEventListener('input', () => renderList(state.entries || []));
   $('#redetect-fields').addEventListener('click', redetectFields);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearPasswordPreviews();
+  });
+  window.addEventListener('pagehide', clearPasswordPreviews);
   try {
     await Promise.all([
       loadCollapsedGroups(),
@@ -120,6 +127,7 @@ async function init() {
 }
 
 async function refresh() {
+  clearPasswordPreviews();
   const res = await send(MSG.GET_STATE);
   if (!res?.ok) {
     stateReady = false;
@@ -733,6 +741,8 @@ async function redetectFields() {
 }
 
 function renderList(entries) {
+  clearPasswordPreviews();
+  passwordPreviews.clear();
   const q = $('#search').value.trim();
   const filtered = filterEntriesForPopup(entries, activePageUrl, q);
   const groups = groupEntriesForPage(filtered, activePageUrl);
@@ -837,11 +847,14 @@ function appendEntryRow(ul, e, collapsed = false) {
     username.className = 'entry-user';
     username.textContent = e.username || '';
     username.disabled = !e.username;
+    let passwordVisible = false;
     if (e.username) {
       username.title = tr('Copy username');
       username.setAttribute('aria-label', tr('copyUsername', { username: e.username }));
-      username.addEventListener('click', () => copyUsername(e.username, username));
     }
+    username.addEventListener('click', () => passwordVisible
+      ? copyPassword(e.id, username)
+      : copyUsername(e.username, username));
     main.appendChild(username);
     identity.tabIndex = 0;
     identity.setAttribute('role', 'button');
@@ -852,6 +865,7 @@ function appendEntryRow(ul, e, collapsed = false) {
       void fillEntryFromPopup(e.id);
     });
     identity.addEventListener('keydown', (event) => {
+      if (event.target !== identity) return;
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
       void fillEntryFromPopup(e.id);
@@ -874,6 +888,64 @@ function appendEntryRow(ul, e, collapsed = false) {
     editEntry.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>';
     editEntry.addEventListener('click', () => openEntryEditorWindow(e.id));
     actions.appendChild(editEntry);
+    const reveal = document.createElement('button');
+    reveal.type = 'button';
+    reveal.className = 'ghost entry-reveal-button';
+    reveal.title = tr('Show password');
+    reveal.setAttribute('aria-label', reveal.title);
+    reveal.setAttribute('aria-pressed', 'false');
+    reveal.innerHTML = PASSWORD_EYE_SVG;
+    let revealGeneration = 0;
+    const hidePassword = () => {
+      revealGeneration += 1;
+      passwordVisible = false;
+      username.textContent = e.username || '';
+      username.classList.remove('is-password');
+      username.disabled = !e.username;
+      username.title = e.username ? tr('Copy username') : '';
+      username.setAttribute('aria-label', e.username
+        ? tr('copyUsername', { username: e.username }) : tr('Username'));
+      reveal.title = tr('Show password');
+      reveal.setAttribute('aria-label', reveal.title);
+      reveal.setAttribute('aria-pressed', 'false');
+      reveal.disabled = false;
+      reveal.removeAttribute('aria-busy');
+    };
+    passwordPreviews.add(hidePassword);
+    reveal.addEventListener('click', async () => {
+      if (passwordVisible) {
+        hidePassword();
+        return;
+      }
+      const generation = ++revealGeneration;
+      reveal.disabled = true;
+      reveal.setAttribute('aria-busy', 'true');
+      try {
+        const result = await send(MSG.GET_ENTRY_PASSWORD, { entryId: e.id });
+        if (generation !== revealGeneration || !li.isConnected || document.hidden || state.locked) return;
+        if (!result?.ok || typeof result.data?.password !== 'string') {
+          flash(reveal, 'Password unavailable', 1800, 'error');
+          return;
+        }
+        passwordVisible = true;
+        username.textContent = result.data.password;
+        username.classList.add('is-password');
+        username.disabled = false;
+        username.title = tr('Copy password');
+        username.setAttribute('aria-label', tr('Copy password'));
+        reveal.title = tr('Hide password');
+        reveal.setAttribute('aria-label', reveal.title);
+        reveal.setAttribute('aria-pressed', 'true');
+      } catch {
+        if (generation === revealGeneration) flash(reveal, 'Password unavailable', 1800, 'error');
+      } finally {
+        if (generation === revealGeneration) {
+          reveal.disabled = false;
+          reveal.removeAttribute('aria-busy');
+        }
+      }
+    });
+    actions.appendChild(reveal);
     const copy = document.createElement('button');
     copy.className = 'ghost copy-button';
     copy.title = tr('Copy password');
@@ -884,6 +956,10 @@ function appendEntryRow(ul, e, collapsed = false) {
     identity.append(favicon, main);
     li.append(identity, actions);
     ul.appendChild(li);
+}
+
+function clearPasswordPreviews() {
+  for (const hidePassword of passwordPreviews) hidePassword();
 }
 
 async function openEntryEditorWindow(entryId) {

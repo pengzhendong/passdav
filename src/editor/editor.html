@@ -33,7 +33,10 @@
                 <select id="entry-group"></select>
               </label>
               <label class="full-field">
-                <span id="entry-password-label">New password</span>
+                <span class="password-label-row">
+                  <span id="entry-password-label">New password</span>
+                  <button id="current-password-toggle" class="password-view-button" type="button" hidden>View current password</button>
+                </span>
                 <div class="password-input-row">
                   <input id="entry-password" type="password" maxlength="65536" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
                   <button id="password-reveal" class="secret-reveal" type="button" aria-label="Show new password" title="Show new password">

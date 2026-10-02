@@ -43,7 +43,8 @@ export async function handleEntryMessage(msg, sender, {
       return store.getAllEntrySummariesForUi();
 
     case MSG.GET_ENTRY_PASSWORD: {
-      const entry = store.getEntryById(msg.entryId);
+      const entryId = boundedString(msg.entryId, 'entry id');
+      const entry = store.getEntryById(entryId);
       if (!entry) throw new Error('Entry not found');
       await markActivity();
       return { password: entry.password };

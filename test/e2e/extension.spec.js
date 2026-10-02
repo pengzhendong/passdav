@@ -199,11 +199,38 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
       protected: false,
     });
 
+    await unlockPopup.reload();
+    const previewRow = unlockPopup.locator('.entry-row').filter({ hasText: 'E2E Login' });
+    const previewIdentity = previewRow.locator('.entry-user');
+    const previewEye = previewRow.locator('.entry-reveal-button');
+    await expect(previewIdentity).toHaveText('alice');
+    await expect(previewEye).toHaveAttribute('aria-pressed', 'false');
+    await previewEye.click();
+    await expect(previewIdentity).toHaveText('initial password');
+    await expect(previewEye).toHaveAttribute('aria-pressed', 'true');
+    await expect(previewIdentity).toHaveAttribute('aria-label', /Copy password|复制密码/);
+    await previewEye.click();
+    await expect(previewIdentity).toHaveText('alice');
+    await previewEye.click();
+    await expect(previewIdentity).toHaveText('initial password');
+    await unlockPopup.locator('#search').fill('E2E');
+    await expect(previewIdentity).toHaveText('alice');
+    await expect(previewEye).toHaveAttribute('aria-pressed', 'false');
+
     const updateEditor = await context.newPage();
     await updateEditor.goto(
       `chrome-extension://${extensionId}/src/editor/editor.html?entryId=${encodeURIComponent(entryId)}`,
     );
     await expect(updateEditor.locator('#entry-title')).toHaveValue('E2E Login');
+    await expect(updateEditor.locator('#current-password-toggle')).toHaveText(/View current password|查看当前密码/);
+    await updateEditor.locator('#current-password-toggle').click();
+    await expect(updateEditor.locator('#entry-password')).toHaveValue('initial password');
+    await expect(updateEditor.locator('#entry-password')).toHaveAttribute('readonly', '');
+    await expect(updateEditor.locator('#entry-password-label')).toHaveText(/Current password|当前密码/);
+    await expect(updateEditor.locator('#current-password-toggle')).toHaveText(/Hide current password|隐藏当前密码/);
+    await updateEditor.locator('#current-password-toggle').click();
+    await expect(updateEditor.locator('#entry-password')).toHaveValue('');
+    await expect(updateEditor.locator('#entry-password')).not.toHaveAttribute('readonly', '');
     await updateEditor.locator('#entry-title').fill('E2E Login Updated');
     await updateEditor.locator('#entry-username').fill('alice+updated');
     await updateEditor.locator('#entry-password').fill('updated password');

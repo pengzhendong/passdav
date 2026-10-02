@@ -18,6 +18,9 @@ let allowWindowClose = false;
 let activeWriteRequestId = '';
 let editorResizeTimer = null;
 let editorResizeRunning = false;
+let showingStoredPassword = false;
+let passwordRevealLoading = false;
+let passwordRevealGeneration = 0;
 const tabScrollPositions = { edit: 0, history: 0, details: 0 };
 
 init();
@@ -107,10 +110,13 @@ async function init() {
   $('#attribute-add').addEventListener('click', addAttribute);
   $('#attachment-add').addEventListener('click', () => $('#attachment-file').click());
   $('#attachment-file').addEventListener('change', addAttachments);
-  $('#password-reveal').addEventListener('click', togglePasswordVisibility);
+  $('#password-reveal').addEventListener('click', toggleNewPasswordVisibility);
+  $('#current-password-toggle').addEventListener('click', toggleStoredPassword);
+  $('#entry-password').addEventListener('input', () => updatePasswordPresentation());
   $('#totp-reveal').addEventListener('click', toggleTotpVisibility);
   $('#totp-clear').addEventListener('click', clearTotpInput);
   $('#entry-totp').addEventListener('input', onTotpInput);
+  document.addEventListener('visibilitychange', hideStoredPasswordWhenHidden);
   window.addEventListener('beforeunload', warnBeforeUnsavedClose);
 
   if (editorMode === 'new') {
@@ -182,6 +188,7 @@ function suggestedTitle(url) {
 function activateEditorTab(name, { focus = false } = {}) {
   if (!['edit', 'history', 'details'].includes(name)) return;
   if (isCreatingEntry() && name !== 'edit') return;
+  if (name !== 'edit') hideStoredPassword();
   tabScrollPositions[activeTab] = window.scrollY;
   activeTab = name;
   for (const tab of document.querySelectorAll('[role="tab"]')) {
@@ -239,26 +246,44 @@ function renderEntry(value, groups, attributes, metadata, history) {
 }
 
 function updatePasswordPresentation(value = entry) {
+  const input = $('#entry-password');
+  const reveal = $('#password-reveal');
+  const currentToggle = $('#current-password-toggle');
   if (editorMode === 'new') {
-    $('#entry-password').placeholder = tr('Enter or paste a password');
+    input.placeholder = tr('Enter or paste a password');
     $('#entry-password-label').textContent = tr('Password');
     $('#entry-password-help').textContent = tr(
       'The password is sent only to the trusted extension service worker for KDBX encryption.',
     );
+    reveal.title = tr(input.type === 'text' ? 'Hide new password' : 'Show new password');
+    reveal.setAttribute('aria-label', reveal.title);
+    reveal.hidden = false;
+    currentToggle.hidden = true;
     return;
   }
   const hasPassword = value?.hasPassword === true;
-  $('#entry-password').placeholder = editorMode === 'clone'
+  input.placeholder = editorMode === 'clone'
     ? tr(hasPassword ? 'Leave blank to copy the original password' : 'Enter a password, or leave blank')
     : tr(hasPassword ? 'Leave blank to keep the current password' : 'Enter a password, or leave blank');
-  $('#entry-password-label').textContent = tr('New password');
-  $('#entry-password-help').textContent = tr(editorMode === 'clone'
-    ? 'The original password is copied securely without loading it into this window.'
-    : 'The current password is never loaded into this window.');
+  $('#entry-password-label').textContent = tr(showingStoredPassword ? 'Current password' : 'New password');
+  $('#entry-password-help').textContent = tr(showingStoredPassword
+    ? 'Read-only preview. Hide it before entering a new password.'
+    : !hasPassword
+      ? 'This entry has no password. Enter one to add it.'
+      : editorMode === 'clone'
+        ? 'Leave blank to copy the original password'
+        : 'Leave blank to keep the current password');
+  reveal.hidden = showingStoredPassword;
+  reveal.title = tr(input.type === 'text' ? 'Hide new password' : 'Show new password');
+  reveal.setAttribute('aria-label', reveal.title);
+  currentToggle.hidden = !hasPassword;
+  currentToggle.disabled = passwordRevealLoading || (!showingStoredPassword && Boolean(input.value));
+  currentToggle.textContent = tr(showingStoredPassword ? 'Hide current password' : 'View current password');
 }
 
 function beginClone() {
   if (editorMode !== 'edit' || !entry?.id) return;
+  hideStoredPassword();
   editorMode = 'clone';
   activateEditorTab('edit');
   $('#tab-edit').textContent = tr('Clone entry');
@@ -613,8 +638,44 @@ function updateTotpClearState() {
   $('#totp-status').textContent = tr(hasValue ? 'Configured' : 'Not configured');
 }
 
-function togglePasswordVisibility() {
-  setPasswordVisibility($('#entry-password').type === 'password');
+function toggleNewPasswordVisibility() {
+  const input = $('#entry-password');
+  if (showingStoredPassword) return;
+  setPasswordVisibility(input.type === 'password');
+}
+
+async function toggleStoredPassword() {
+  const input = $('#entry-password');
+  if (showingStoredPassword) {
+    hideStoredPassword();
+    input.focus();
+    return;
+  }
+  if (input.value || editorMode === 'new' || !entry?.hasPassword) return;
+  if (passwordRevealLoading || !entry?.id) return;
+  const toggle = $('#current-password-toggle');
+  const generation = ++passwordRevealGeneration;
+  passwordRevealLoading = true;
+  toggle.disabled = true;
+  toggle.setAttribute('aria-busy', 'true');
+  try {
+    const result = await send(MSG.GET_ENTRY_PASSWORD, { entryId: entry.id });
+    if (generation !== passwordRevealGeneration || document.hidden || input.value || input.disabled) return;
+    if (!result?.ok) throw new Error(result?.error || 'Unable to view the current password.');
+    input.value = result.data?.password || '';
+    input.readOnly = true;
+    showingStoredPassword = true;
+    setPasswordVisibility(true);
+    updatePasswordPresentation();
+    input.focus();
+  } catch (error) {
+    showStatus(error?.message || String(error), 'error');
+  } finally {
+    passwordRevealLoading = false;
+    toggle.disabled = false;
+    toggle.removeAttribute('aria-busy');
+    updatePasswordPresentation();
+  }
 }
 
 function setPasswordVisibility(visible) {
@@ -623,6 +684,21 @@ function setPasswordVisibility(visible) {
   input.type = visible ? 'text' : 'password';
   reveal.title = tr(visible ? 'Hide new password' : 'Show new password');
   reveal.setAttribute('aria-label', reveal.title);
+}
+
+function hideStoredPassword() {
+  passwordRevealGeneration += 1;
+  if (!showingStoredPassword) return;
+  const input = $('#entry-password');
+  input.value = '';
+  input.readOnly = false;
+  showingStoredPassword = false;
+  input.type = 'password';
+  updatePasswordPresentation();
+}
+
+function hideStoredPasswordWhenHidden() {
+  if (document.hidden) hideStoredPassword();
 }
 
 function toggleTotpVisibility() {
@@ -746,10 +822,11 @@ function collectAttributes() {
 async function saveEntry(event) {
   event.preventDefault();
   if (!entry) return;
+  hideStoredPassword();
   const restoreControls = lockEditorControls();
   showStatus('Encrypting and syncing…');
   try {
-    const password = $('#entry-password').value;
+    const password = showingStoredPassword ? '' : $('#entry-password').value;
     const totpValue = $('#entry-totp').value.trim();
     const totpAction = removeTotpRequested
       ? 'remove'

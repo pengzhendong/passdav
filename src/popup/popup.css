@@ -984,6 +984,10 @@ button.ghost:hover {
   opacity: 1;
   cursor: default;
 }
+.entry-user.is-password {
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 .entry-actions {
   display: flex;
   align-items: center;
@@ -1031,19 +1035,26 @@ button.ghost:hover {
   height: 15px;
   fill: currentColor;
 }
-.entry-actions .entry-edit-button {
+.entry-actions .entry-edit-button,
+.entry-actions .entry-reveal-button {
   width: 26px;
   height: 24px;
   display: inline-grid;
   place-items: center;
   padding: 4px;
 }
-.entry-actions .entry-edit-button svg {
+.entry-actions .entry-edit-button svg,
+.entry-actions .entry-reveal-button svg {
+  width: 15px;
+  height: 15px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.entry-actions .entry-reveal-button[aria-pressed="true"] {
+  color: var(--accent);
 }
 .entry-actions button.is-flashing,
 .entry-user.is-flashing {

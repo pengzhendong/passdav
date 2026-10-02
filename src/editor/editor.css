@@ -219,6 +219,29 @@ button:disabled {
   grid-template-columns: minmax(0, 1fr) 32px;
   gap: 5px;
 }
+.password-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.password-view-button {
+  padding: 0;
+  color: var(--accent-dark);
+  background: transparent;
+  border: 0;
+  font-size: 10px;
+  font-weight: 600;
+}
+.password-view-button:hover {
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline;
+}
+.password-view-button:disabled {
+  color: var(--muted);
+  text-decoration: none;
+}
 .password-input-row .secret-reveal {
   width: 32px;
   height: 32px;
