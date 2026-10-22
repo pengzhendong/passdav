@@ -348,6 +348,7 @@ async function openPanel(field) {
   panel.innerHTML = '<div class="passdav-loading">PassDav…</div>';
   positionPanel(field);
   document.body.appendChild(panel);
+  const currentPanel = panel;
 
   let entries = [];
   let locked = false;
@@ -362,6 +363,11 @@ async function openPanel(field) {
     error = cause?.message || String(cause);
   }
 
+  if (panel !== currentPanel || !field.isConnected) return;
+  if (locked && !error) {
+    await openUnlockUi(field);
+    return;
+  }
   if (shouldFillSingleEntry(entries.length, { locked, error })) {
     closePanel();
     await fillEntry(entries[0].id);
@@ -380,6 +386,7 @@ async function openTotpPanel(field, combo) {
   panel.innerHTML = '<div class="passdav-loading">PassDav…</div>';
   positionPanel(field);
   document.body.appendChild(panel);
+  const currentPanel = panel;
 
   let entries = [];
   let locked = false;
@@ -393,6 +400,11 @@ async function openTotpPanel(field, combo) {
     error = cause?.message || String(cause);
   }
 
+  if (panel !== currentPanel || !field.isConnected) return;
+  if (locked && !error) {
+    await openUnlockUi(field);
+    return;
+  }
   if (shouldFillSingleTotpEntry(entries, { locked, error })) {
     closePanel();
     await fillTOTP(combo, entries[0].id);
@@ -406,6 +418,20 @@ async function openTotpPanel(field, combo) {
       await fillTOTP(combo, entryId);
     },
   });
+}
+
+async function openUnlockUi(field) {
+  const currentPanel = panel;
+  const response = await send(MSG.OPEN_UNLOCK_UI);
+  if (panel !== currentPanel || !field.isConnected) return;
+  if (response?.ok) {
+    closePanel();
+  } else {
+    renderPanel([], field, {
+      locked: true,
+      error: response?.error || 'Unable to open the PassDav unlock window.',
+    });
+  }
 }
 
 function renderPanel(entries, field, state = {}, options = {}) {
@@ -439,7 +465,7 @@ function renderPanel(entries, field, state = {}, options = {}) {
     panel.appendChild(hint);
   }
 
-  if (state.locked && !state.error) {
+  if (state.locked) {
     const unlock = document.createElement('button');
     unlock.type = 'button';
     unlock.className = 'passdav-panel-unlock';
@@ -448,14 +474,7 @@ function renderPanel(entries, field, state = {}, options = {}) {
     unlock.addEventListener('click', async (event) => {
       if (!event.isTrusted) return;
       unlock.disabled = true;
-      const response = await send(MSG.OPEN_UNLOCK_UI);
-      if (response?.ok) {
-        closePanel();
-      } else {
-        renderPanel([], field, {
-          error: response?.error || 'Unable to open the PassDav unlock window.',
-        });
-      }
+      await openUnlockUi(field);
     });
     panel.appendChild(unlock);
   }

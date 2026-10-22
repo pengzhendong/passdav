@@ -153,6 +153,50 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     expect(JSON.stringify(diagnostics.data)).not.toContain(baseUrl);
     await optionsPage.close();
 
+    const lockedLogin = await context.newPage();
+    await lockedLogin.goto(`${baseUrl}/login`);
+    const lockedIcon = lockedLogin.locator('[data-passdav-icon-host]').first();
+    await expect(lockedIcon).toBeVisible();
+    const lockedIconBox = await lockedIcon.boundingBox();
+    await lockedLogin.mouse.click(
+      lockedIconBox.x + lockedIconBox.width / 2,
+      lockedIconBox.y + lockedIconBox.height / 2,
+    );
+    // Toolbar popups are native extension contexts, not Playwright pages.
+    await expect.poll(() => worker.evaluate(async () => {
+      const contexts = await chrome.runtime.getContexts({ contextTypes: ['POPUP'] });
+      return contexts.map((item) => item.documentUrl);
+    })).toContain(popupUrl);
+    await expect(lockedLogin.locator('.passdav-panel-unlock')).toHaveCount(0);
+    await expect(lockedLogin.locator('input[name="password"]')).toHaveValue('');
+    const nativePopupSession = await context.newCDPSession(lockedLogin);
+    const popupTargets = await nativePopupSession.send('Target.getTargets');
+    const nativePopupTarget = popupTargets.targetInfos.find((target) => target.url === popupUrl);
+    expect(nativePopupTarget).toBeTruthy();
+    await nativePopupSession.send('Target.closeTarget', { targetId: nativePopupTarget.targetId });
+    await nativePopupSession.detach();
+    await expect.poll(() => worker.evaluate(async () => (
+      await chrome.runtime.getContexts({ contextTypes: ['POPUP'] })
+    ).length)).toBe(0);
+    await lockedLogin.evaluate(() => {
+      const totp = document.createElement('input');
+      totp.name = 'totp';
+      totp.autocomplete = 'one-time-code';
+      document.querySelector('form').append(totp);
+    });
+    await expect(lockedLogin.locator('[data-passdav-icon-host]')).toHaveCount(2);
+    const lockedTotpIconBox = await lockedLogin.locator('[data-passdav-icon-host]').last().boundingBox();
+    await lockedLogin.mouse.click(
+      lockedTotpIconBox.x + lockedTotpIconBox.width / 2,
+      lockedTotpIconBox.y + lockedTotpIconBox.height / 2,
+    );
+    await expect.poll(() => worker.evaluate(async () => {
+      const contexts = await chrome.runtime.getContexts({ contextTypes: ['POPUP'] });
+      return contexts.map((item) => item.documentUrl);
+    })).toContain(popupUrl);
+    await expect(lockedLogin.locator('.passdav-panel-unlock')).toHaveCount(0);
+    await lockedLogin.close();
+
     const unlockPopup = await context.newPage();
     await unlockPopup.goto(popupUrl);
     await expect(unlockPopup.locator('#unlock-form')).toBeVisible();
