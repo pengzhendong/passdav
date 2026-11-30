@@ -3,7 +3,7 @@
 import { MSG } from '../lib/messages.js';
 import { sendRuntimeMessage as send } from '../lib/runtime-messaging.js';
 import { setLanguage, tr } from '../lib/i18n.js';
-import { getAllCombinations, getFormSubmitButton, isVisible, isSafeFormAction, getForm, combinationsFromCustomFields } from './fields.js';
+import { getAllCombinations, isVisible, combinationsFromCustomFields } from './fields.js';
 import { getCustomFields } from './custom-fields.js';
 import { LOGIN_ICON_SVG, TOTP_ICON_SVG, calculateFieldIconSize } from './icon-assets.js';
 import {
@@ -540,22 +540,6 @@ async function fillEntry(entryId, manualFillToken = '') {
   if (combo.username && username) didFill = (await setValue(combo.username, username)) || didFill;
   if (combo.password && password) didFill = (await setValue(combo.password, password)) || didFill;
 
-  // TOTP autofill is opt-in; the seed never leaves the service worker.
-  if (res.data.autoFillSingleTotp && entry.hasTotp && (combo.totp || combo.totpInputs)) {
-    didFill = (await fillTOTP(combo, entryId, fillToken, manualFillToken)) || didFill;
-  }
-
-  if (res.data.autoSubmit && didFill) {
-    const btn = combo.submitButton || getFormSubmitButton(getForm(combo.password || combo.username));
-    const submitForm = btn ? getForm(btn) : null;
-    if (btn && isVisible(btn) && !btn.disabled && (!submitForm || isSafeFormAction(submitForm))) {
-      // Let framework input handlers and any extension message response finish
-      // before navigation destroys the page context.
-      setTimeout(() => {
-        if (btn.isConnected && !btn.disabled) btn.click();
-      }, 0);
-    }
-  }
   return didFill;
 }
 
@@ -579,15 +563,14 @@ function selectLoginCombinationForPopup() {
  * @param {Combination} combo  the combination with a totp/totpInputs field
  * @param {string} [entryId]   if given, fetch the code for this entry from the SW
  */
-async function fillTOTP(combo, entryId, fillToken = null, manualFillToken = '') {
+async function fillTOTP(combo, entryId) {
   if (!entryId) return false;
-  fillToken ||= await beginFillSession();
+  const fillToken = await beginFillSession();
   if (!fillToken) return false;
   const res = await send(MSG.GET_TOTP_FOR_ENTRY, {
     entryId,
     url: location.href,
     fillToken,
-    manualFillToken,
   });
   const code = res?.data?.code;
   if (!code) return false;

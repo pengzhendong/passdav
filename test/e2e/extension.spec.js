@@ -17,6 +17,8 @@ let loginPage;
 let currentEtag;
 let etagVersion;
 let putRequests;
+let conditionalGetGate;
+let vaultGetEtags;
 
 test.beforeAll(async () => {
   await ensureArgon2();
@@ -25,13 +27,21 @@ test.beforeAll(async () => {
   currentEtag = INITIAL_ETAG;
   etagVersion = 1;
   putRequests = [];
+  vaultGetEtags = [];
   clear();
   loginPage = await readFile(resolve('test/login-page.html'));
 
   server = createServer(async (request, response) => {
     const url = new URL(request.url || '/', baseUrl);
     if (request.method === 'GET' && url.pathname === '/vault.kdbx') {
+      if (request.headers.authorization !== 'Basic ' + Buffer.from('e2e:e2e').toString('base64')) {
+        response.writeHead(401);
+        response.end();
+        return;
+      }
+      vaultGetEtags.push(request.headers['if-none-match'] ?? null);
       if (request.headers['if-none-match'] === currentEtag) {
+        if (conditionalGetGate) await conditionalGetGate;
         response.writeHead(304, { ETag: currentEtag });
         response.end();
         return;
@@ -112,6 +122,41 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await expect.poll(() => popup.evaluate(() => chrome.runtime.getManifest().action.default_popup))
       .toBe('src/popup/popup.html');
 
+    await expect(popup.locator('#setup-action')).toBeVisible();
+    const connectionPage = await context.newPage();
+    await connectionPage.goto(`chrome-extension://${extensionId}/src/options/options.html#settings`);
+    await expect(connectionPage.getByRole('tab', { name: '云端连接' })).toBeVisible();
+    await connectionPage.locator('#url').fill(baseUrl);
+    await connectionPage.locator('#kdbxPath').fill('vault.kdbx');
+    await connectionPage.locator('#wd-user').fill('e2e');
+    await connectionPage.locator('#wd-pass').fill('e2e');
+    await connectionPage.locator('#credentialStorage').selectOption('session');
+
+    await connectionPage.evaluate(() => {
+      const runtime = chrome.runtime;
+      const send = runtime.sendMessage.bind(runtime);
+      runtime.sendMessage = (message, callback) => {
+        runtime.sendMessage = send;
+        callback({ ok: false, error: 'Unknown message: ' + message.type });
+      };
+    });
+    await connectionPage.getByRole('button', { name: '保存连接' }).click();
+    await expect(connectionPage.locator('#msg')).toContainText('旧版后台仍在运行');
+    await expect(connectionPage.locator('#url')).toHaveValue(baseUrl);
+
+    await connectionPage.locator('#wd-pass').fill('wrong');
+    await connectionPage.locator('#kdbxPath').press('Enter');
+    await expect(connectionPage.locator('#msg')).toHaveText('WebDAV 用户名或密码有误。');
+    const rejectedState = await sendExtensionMessage(popup, { type: 'get-state' });
+    expect(rejectedState.data).toMatchObject({ configured: false, hasWebdavAuth: false });
+
+    await connectionPage.locator('#wd-pass').fill('e2e');
+    await connectionPage.locator('#kdbxPath').press('Enter');
+    await expect(connectionPage.locator('#msg')).toHaveText('连接已保存，密码库已准备好，可以解锁。');
+    expect(vaultGetEtags).toEqual([null]);
+    await expect(popup.locator('#unlock-form')).toBeVisible();
+    await connectionPage.close();
+
     const config = {
       url: baseUrl,
       kdbxPath: 'vault.kdbx',
@@ -119,21 +164,17 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
       strategy: 'remember',
       credentialStorage: 'session',
       idleTimeoutSec: 900,
-      autoFillSingleTotp: false,
-      autoSubmit: false,
+      autoFillSingleTotp: true,
+      autoSubmit: true,
       language: 'zh-CN',
       webdavUser: 'e2e',
     };
     const configResult = await sendExtensionMessage(popup, { type: 'save-config', config });
     expect(configResult.ok).toBe(true);
-    const credentialResult = await sendExtensionMessage(popup, {
-      type: 'save-credential',
-      webdavUser: 'e2e',
-      webdavPass: 'e2e',
-    });
-    expect(credentialResult.ok).toBe(true);
-    await popup.reload();
-    await expect(popup.locator('#unlock-form')).toBeVisible();
+    const emptySave = await sendExtensionMessage(popup, { type: 'save-config' });
+    expect(emptySave.ok).toBe(false);
+    const stateAfterEmptySave = await sendExtensionMessage(popup, { type: 'get-state' });
+    expect(stateAfterEmptySave.data).toMatchObject({ configured: true, hasWebdavAuth: true });
 
     const optionsPagePromise = context.waitForEvent('page');
     await popup.locator('#choose-local-keyfile').click();
@@ -151,10 +192,118 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
       webdavCredentialsConfigured: true,
     });
     expect(JSON.stringify(diagnostics.data)).not.toContain(baseUrl);
+
+    await optionsPage.getByRole('tab', { name: '云端连接' }).click();
+    const draftPath = optionsPage.locator('#kdbxPath');
+    const language = optionsPage.locator('#language');
+    await draftPath.fill('language-draft.kdbx');
+    await language.selectOption({ label: 'English' });
+    await expect(optionsPage.getByRole('tab', { name: 'Cloud connection' })).toBeVisible();
+    await expect(draftPath).toHaveValue('language-draft.kdbx');
+    await expect(language).toBeEnabled();
+    expect((await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config)
+      .toMatchObject({ language: 'en', kdbxPath: 'vault.kdbx' });
+    await language.selectOption('zh-CN');
+    await expect(optionsPage.getByRole('tab', { name: '云端连接' })).toBeVisible();
+    await expect(draftPath).toHaveValue('language-draft.kdbx');
+    await draftPath.fill('vault.kdbx');
+    await optionsPage.getByRole('tab', { name: '解锁与安全' }).click();
+
+    await optionsPage.evaluate(async () => {
+      const directory = await navigator.storage.getDirectory();
+      const handle = await directory.getFileHandle('test.keyx', { create: true });
+      const stream = await handle.createWritable();
+      await stream.write('E2E file handle fixture');
+      await stream.close();
+      window.showOpenFilePicker = async () => [handle];
+    });
+    await optionsPage.getByRole('button', { name: '选择并保存…' }).click();
+    await expect(optionsPage.locator('#unlock-keyfile-status')).toHaveText('test.keyx · 已记住');
+    await expect(optionsPage.getByRole('button', { name: '更换并保存…' })).toBeVisible();
+    await optionsPage.evaluate(() => {
+      const sendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
+      window.saveRequests = [];
+      chrome.runtime.sendMessage = (message, ...args) => {
+        if (['patch-config', 'save-config', 'save-credential'].includes(message.type)) window.saveRequests.push(message.type);
+        return sendMessage(message, ...args);
+      };
+    });
+
+    const saveSecurity = optionsPage.getByRole('button', { name: '保存锁定设置' });
+    const applyProtection = optionsPage.getByRole('button', { name: '应用变更' });
+    const idleTimeout = optionsPage.locator('#idleTimeoutSec');
+    await saveSecurity.click();
+    await idleTimeout.fill('960');
+    await idleTimeout.fill('900');
+    await saveSecurity.click();
+    await expect(optionsPage.locator('#msg')).toHaveText('已在此浏览器保存密钥文件的访问权限。');
+
+    await optionsPage.locator('#choose-new-keyfile').click();
+    await expect(optionsPage.locator('#generated-keyfile-status')).toHaveText('待添加：test.keyx');
+    await applyProtection.click();
+    await expect(optionsPage.locator('#msg')).toHaveText('请输入当前主密码。');
+    await optionsPage.locator('#discard-generated-keyfile').click();
+    expect(await optionsPage.evaluate(() => window.saveRequests)).toEqual([]);
+
+    await idleTimeout.fill('960');
+    await saveSecurity.click();
+    await expect(optionsPage.locator('#msg')).toHaveText('设置已保存。');
+    expect(await optionsPage.evaluate(() => window.saveRequests)).toEqual(['patch-config']);
+
+    await expect(optionsPage.getByRole('tab', { name: '自动填充' })).toHaveCount(0);
+    const savedConfig = (await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config;
+    expect(savedConfig).not.toHaveProperty('autoSubmit');
+    expect(savedConfig).not.toHaveProperty('autoFillSingleTotp');
+    await optionsPage.getByRole('tab', { name: '云端连接' }).click();
+    await optionsPage.locator('#kdbxPath').fill('unsaved.kdbx');
+    await optionsPage.getByRole('tab', { name: '解锁与安全' }).click();
+    await idleTimeout.fill('1020');
+    await saveSecurity.click();
+    await expect.poll(async () => (await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config)
+      .toMatchObject({ kdbxPath: 'vault.kdbx', idleTimeoutSec: 1020 });
+
+    await optionsPage.getByRole('tab', { name: '云端连接' }).click();
+    await expect(optionsPage.locator('#kdbxPath')).toHaveValue('unsaved.kdbx');
+    const saveConnection = optionsPage.getByRole('button', { name: '保存连接' });
+    await saveConnection.click();
+    await expect(optionsPage.locator('#msg')).toHaveText('找不到密码库文件，请检查 WebDAV 地址和密码库路径。');
+    await optionsPage.locator('#kdbxPath').fill('login');
+    await saveConnection.click();
+    await expect(optionsPage.locator('#msg')).toHaveText('服务器返回的文件不是 KeePass 密码库，请检查密码库路径。');
+    expect((await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config.kdbxPath).toBe('vault.kdbx');
+    await optionsPage.locator('#kdbxPath').fill('vault.kdbx');
+
+    await optionsPage.getByRole('tab', { name: '解锁与安全' }).click();
+    await optionsPage.locator('#keyfilePath').fill('cloud.keyx');
+    await optionsPage.getByRole('button', { name: '保存路径' }).click();
+    await expect.poll(async () => (await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config.keyfilePath)
+      .toBe('cloud.keyx');
+    await optionsPage.locator('#keyfilePath').clear();
+    await optionsPage.getByRole('button', { name: '保存路径' }).click();
+    await expect.poll(async () => (await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config.keyfilePath)
+      .toBe('');
+
+    await optionsPage.evaluate(async () => {
+      const directory = await navigator.storage.getDirectory();
+      await directory.removeEntry('test.keyx');
+    });
+
+    const keyFilePopup = await context.newPage();
+    await keyFilePopup.goto(popupUrl);
+    await expect(keyFilePopup.locator('#local-keyfile-name')).toHaveText('test.keyx · 无法读取');
+    await keyFilePopup.reload();
+    await expect(keyFilePopup.locator('#local-keyfile-name')).toHaveText('test.keyx · 无法读取');
+    await expect(keyFilePopup.locator('#remember-local-keyfile')).toBeChecked();
+    await keyFilePopup.locator('#clear-local-keyfile').click();
+    await expect(keyFilePopup.locator('#local-keyfile-name')).toHaveText('前往「解锁与安全」选择文件');
+    await keyFilePopup.reload();
+    await expect(keyFilePopup.locator('#local-keyfile-name')).toHaveText('前往「解锁与安全」选择文件');
+    await keyFilePopup.close();
     await optionsPage.close();
 
     const lockedLogin = await context.newPage();
     await lockedLogin.goto(`${baseUrl}/login`);
+    await lockedLogin.bringToFront();
     const lockedIcon = lockedLogin.locator('[data-passdav-icon-host]').first();
     await expect(lockedIcon).toBeVisible();
     const lockedIconBox = await lockedIcon.boundingBox();
@@ -204,6 +353,9 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await unlockPopup.locator('#unlock-submit').click();
     await expect(unlockPopup.locator('#unlocked-view')).toBeVisible();
     await expect(unlockPopup.locator('#search')).toBeFocused();
+    const unlockTiming = unlockPopup.locator('#quick-unlock-status');
+    await expect(unlockTiming).toHaveText(/^就绪 .+ · 总计 .+ · 解密 .+ · 云端库 .+$/);
+    expect(vaultGetEtags).toEqual([null, INITIAL_ETAG]);
 
     const createEditor = await context.newPage();
     await createEditor.goto(
@@ -214,6 +366,8 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await createEditor.locator('#entry-username').fill('alice');
     await createEditor.locator('#entry-password').fill('initial password');
     await createEditor.locator('#entry-notes').fill('created by the extension E2E test');
+    await createEditor.locator('#totp-editor summary').click();
+    await createEditor.locator('#entry-totp').fill('JBSWY3DPEHPK3PXP');
     await createEditor.locator('#attribute-editor summary').click();
     await createEditor.locator('#attribute-add').click();
     await createEditor.locator('.attribute-name').fill('environment');
@@ -343,12 +497,22 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
 
     const login = await context.newPage();
     await login.goto(`${baseUrl}/login`);
+    await login.evaluate(() => {
+      const totp = document.createElement('input');
+      totp.name = 'totp';
+      totp.autocomplete = 'one-time-code';
+      const form = document.querySelector('form');
+      form.append(totp);
+      form.addEventListener('submit', () => { form.dataset.submitted = 'true'; });
+    });
     await expect.poll(() => login.locator('[data-passdav-icon-host]').count()).toBeGreaterThanOrEqual(1);
     const iconBox = await login.locator('[data-passdav-icon-host]').first().boundingBox();
     expect(iconBox).toBeTruthy();
     await login.mouse.click(iconBox.x + iconBox.width / 2, iconBox.y + iconBox.height / 2);
     await expect(login.locator('input[name="username"]')).toHaveValue('alice+updated');
     await expect(login.locator('input[name="password"]')).toHaveValue('updated password');
+    await expect(login.locator('input[name="totp"]')).toHaveValue('');
+    await expect(login.locator('form[data-submitted]')).toHaveCount(0);
 
     await login.locator('input[name="password"]').fill('password saved from banner');
     await login.locator('button[type="submit"]').click();
@@ -368,6 +532,21 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     expect(matching.data.entries.some(
       (entry) => entry.id === entryId && entry.username === 'alice+updated',
     )).toBe(true);
+
+    let releaseConditionalGet;
+    conditionalGetGate = new Promise((resolveGet) => { releaseConditionalGet = resolveGet; });
+    try {
+      await unlockPopup.locator('#lock-btn').click();
+      await unlockPopup.locator('#kdbx-pass').fill(MASTER_PASSWORD);
+      await unlockPopup.locator('#unlock-submit').click();
+      await expect(unlockTiming).toHaveText(/^就绪 .+ · 正在同步…$/);
+      await expect(unlockPopup.locator('#unlocked-status')).toBeVisible();
+    } finally {
+      releaseConditionalGet();
+      conditionalGetGate = null;
+    }
+    await expect(unlockTiming).toHaveText(/^就绪 .+ · 总计 .+ · 解密 .+ · 云端库 .+$/);
+    await expect(unlockPopup.locator('#unlocked-status')).toBeHidden();
   } finally {
     await context.close();
     await rm(profile, { recursive: true, force: true });

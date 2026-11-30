@@ -149,6 +149,13 @@ export function createVaultWriteController({
 
       await markActivity();
       const cfg = await cred.getConfig();
+      const expected = msg.expectedConfig;
+      if (expected && (
+        joinUrl(expected.url, expected.kdbxPath) !== joinUrl(cfg.url, cfg.kdbxPath)
+        || expected.keyfilePath !== String(cfg.keyfilePath || '').replace(/^\/+/, '')
+      )) {
+        throw new Error('The Vault connection changed. Reload settings before applying database protection.');
+      }
       const auth = await cred.getWebdavAuth();
       if (!auth) throw new Error('No WebDAV credentials for database credential change');
       const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);

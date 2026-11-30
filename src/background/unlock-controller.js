@@ -69,43 +69,53 @@ export async function unlockVault(msg, {
     ? 'Syncing and unlocking the Vault…'
     : 'Downloading and unlocking the Vault…');
 
-  const vaultRequest = settle(fetchKdbx(fullUrl, auth, cached?.etag || null));
+  let completedVaultRequest;
+  const vaultRequest = settle(fetchKdbx(fullUrl, auth, cached?.etag || null)).then((outcome) => {
+    completedVaultRequest = outcome;
+    return outcome;
+  });
   const keyfileRequest = needsRemoteKeyFile
     ? settle(fetchKdbx(joinUrl(cfg.url, cfg.keyfilePath), auth))
     : null;
-  let cachedPreparation = null;
   let cachedOutcome = null;
   let cacheActivated = false;
   let localReadyMs = null;
+  let decryptMs = 0;
   if (canPrepareCachedVault) {
-    assertKdbxFile(cached.buffer, cfg.kdbxPath);
-    assertBrowserSafeKdf(store.inspectVaultKdf(cached.buffer));
-    notifyUnlockProgress('Unlocking the Vault…');
+    const decryptStartedAt = performance.now();
     await ensureArgon2();
     await yieldToEventLoop();
-    cachedPreparation = settle(runArgon2Operation(
-      () => store.prepareVault(
-        cached.buffer,
-        password,
-        hasLocalKeyFile ? decodeLocalKeyFileBase64(localKeyFileBase64) : null,
-      ),
-      { sessionUnlock: quickUnlockRequested },
-    ));
+    vaultSession.assertCurrent(unlockGeneration);
 
-    cachedOutcome = await cachedPreparation;
-    if (!cachedOutcome.error) {
-      vaultSession.assertCurrent(unlockGeneration);
-      store.activateVault(cachedOutcome.value);
-      store.setEtag(cached.etag);
-      clearFillCapabilities();
-      vaultSession.setReadOnly('Checking WebDAV for a newer Vault. Viewing and filling are available; saving is temporarily disabled.');
-      await markActivity();
-      localReadyMs = Math.round(performance.now() - unlockStartedAt);
-      cacheActivated = true;
-      notifyUnlockProgress('Vault unlocked; finishing sync in read-only mode…', {
-        stage: 'local-ready',
-        localReadyMs,
-      });
+    // A newer version that has already downloaded can be opened directly.
+    const remoteVault = completedVaultRequest?.value;
+    if (!remoteVault || remoteResultUsesCache(cached, remoteVault)) {
+      assertKdbxFile(cached.buffer, cfg.kdbxPath);
+      assertBrowserSafeKdf(store.inspectVaultKdf(cached.buffer));
+      notifyUnlockProgress('Unlocking the Vault…');
+      cachedOutcome = await settle(runArgon2Operation(
+        () => store.prepareVault(
+          cached.buffer,
+          password,
+          hasLocalKeyFile ? decodeLocalKeyFileBase64(localKeyFileBase64) : null,
+        ),
+        { sessionUnlock: quickUnlockRequested },
+      ));
+      decryptMs += performance.now() - decryptStartedAt;
+      if (!cachedOutcome.error) {
+        vaultSession.assertCurrent(unlockGeneration);
+        store.activateVault(cachedOutcome.value);
+        store.setEtag(cached.etag);
+        clearFillCapabilities();
+        vaultSession.setReadOnly('Checking WebDAV for a newer Vault. Viewing and filling are available; saving is temporarily disabled.');
+        await markActivity();
+        localReadyMs = Math.round(performance.now() - unlockStartedAt);
+        cacheActivated = true;
+        notifyUnlockProgress('Vault unlocked; finishing sync in read-only mode…', {
+          stage: 'local-ready',
+          localReadyMs,
+        });
+      }
     }
   }
 
@@ -114,7 +124,7 @@ export async function unlockVault(msg, {
   let downloaded = false;
   let online = false;
   let usePreparedCache = false;
-  let decryptMs = 0;
+  let keyfileMs = null;
   const vaultOutcome = await vaultRequest;
   vaultSession.assertCurrent(unlockGeneration);
   if (!vaultOutcome.error) {
@@ -145,23 +155,23 @@ export async function unlockVault(msg, {
 
   let prepared;
   try {
-    if (usePreparedCache && cachedPreparation) {
-      const outcome = cachedOutcome || await cachedPreparation;
-      if (outcome.error) throw outcome.error;
-      prepared = outcome.value;
-      decryptMs = outcome.elapsedMs;
+    if (usePreparedCache && cachedOutcome) {
+      if (cachedOutcome.error) throw cachedOutcome.error;
+      prepared = cachedOutcome.value;
     } else {
-      if (cachedPreparation) await cachedPreparation;
       discardPendingArgon2Session();
       assertKdbxFile(buffer, cfg.kdbxPath);
       assertBrowserSafeKdf(store.inspectVaultKdf(buffer));
-      notifyUnlockProgress('The Vault changed; unlocking the new version…');
+      notifyUnlockProgress(cached && downloaded
+        ? 'The Vault changed; unlocking the new version…'
+        : 'Unlocking the Vault…');
       let keyFile = null;
       if (hasLocalKeyFile) {
         keyFile = decodeLocalKeyFileBase64(localKeyFileBase64);
       } else if (keyfileRequest) {
         const keyfileOutcome = await keyfileRequest;
         if (keyfileOutcome.error) throw keyfileOutcome.error;
+        keyfileMs = Math.round(keyfileOutcome.elapsedMs);
         keyFile = keyfileOutcome.value.buffer;
       }
       const decryptStartedAt = performance.now();
@@ -171,7 +181,7 @@ export async function unlockVault(msg, {
         () => store.prepareVault(buffer, password, quickUnlockRequested ? null : keyFile),
         { sessionUnlock: quickUnlockRequested },
       );
-      decryptMs = performance.now() - decryptStartedAt;
+      decryptMs += performance.now() - decryptStartedAt;
     }
     vaultSession.assertCurrent(unlockGeneration);
     if (!cacheActivated || !usePreparedCache) {
@@ -228,6 +238,7 @@ export async function unlockVault(msg, {
     timings: {
       totalMs: Math.round(performance.now() - unlockStartedAt),
       webdavMs: Math.round(vaultOutcome.elapsedMs),
+      keyfileMs,
       decryptMs: Math.round(decryptMs),
       localReadyMs,
       argon2Ms: argon2.reduce((sum, item) => sum + item.deriveMs, 0),

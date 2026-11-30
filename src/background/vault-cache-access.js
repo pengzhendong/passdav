@@ -16,8 +16,10 @@ export async function safeGetCachedVault(url) {
 export async function safeSaveCachedVault(url, buffer, etag) {
   try {
     await saveCachedVault(url, buffer, etag);
+    return true;
   } catch {
     // Caching is an optimization; IndexedDB failure must not block unlock/save.
+    return false;
   }
 }
 

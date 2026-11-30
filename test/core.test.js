@@ -1245,7 +1245,6 @@ test('fill sessions are bound to a page/frame, expire, and have limited uses', (
   assert.equal(sessions.consume(token, { ...binding, tabId: 5 }), false);
   assert.equal(sessions.consume(token, { ...binding, entryId: 'unexpected' }), false);
   assert.equal(sessions.consume(token, binding), true);
-  assert.equal(sessions.consume(token, binding), true);
   assert.equal(sessions.consume(token, binding), false);
 
   const expired = sessions.issue(binding, 1);

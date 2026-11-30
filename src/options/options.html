@@ -14,14 +14,14 @@
         </div>
         <label class="language-switcher" aria-label="Language" title="Language">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3Z"/></svg>
-          <select id="language" aria-label="Language"><option value="zh-CN" lang="zh-CN">中文</option><option value="en" lang="en">EN</option></select>
+          <select id="language" aria-label="Language"><option value="zh-CN" lang="zh-CN">中文</option><option value="en" lang="en" translate="no">English</option></select>
         </label>
       </header>
 
       <section class="settings-panel">
         <nav class="settings-tabs" role="tablist" aria-label="PassDav settings sections">
-          <button id="tab-settings" class="settings-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-settings" data-tab="settings">Settings</button>
-          <button id="tab-security" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-security" data-tab="security" tabindex="-1">Security</button>
+          <button id="tab-settings" class="settings-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-settings" data-tab="settings">Cloud connection</button>
+          <button id="tab-security" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-security" data-tab="security" tabindex="-1">Unlock and security</button>
           <button id="tab-create" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-create" data-tab="create" tabindex="-1">Create database</button>
           <button id="tab-recycle" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-recycle" data-tab="recycle" tabindex="-1">Recycle bin</button>
           <button id="tab-backups" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-backups" data-tab="backups" tabindex="-1">Backups</button>
@@ -29,71 +29,68 @@
         </nav>
 
         <div id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-settings">
-          <div class="settings-section">
-            <label><span>WebDAV URL</span><input id="url" type="url" placeholder="https://dav.example.com" /><small>Example: https://dav.example.com</small></label>
-            <div class="field-row">
-              <label><span>Vault path</span><input id="kdbxPath" type="text" placeholder="vault.kdbx" /><small>Example: passwords/vault.kdbx</small></label>
-              <label><span>Key file path on WebDAV <em>(optional)</em></span><input id="keyfilePath" type="text" placeholder="passwords/vault.keyx" /><small>Points to a key file already stored on WebDAV; it does not upload a local file. Leave blank to use a local key file.</small></label>
+          <form id="connection-form" novalidate>
+            <div class="settings-section">
+              <div class="field-row">
+                <label><span>WebDAV URL</span><input id="url" type="url" placeholder="https://dav.example.com" /><small>Example: https://dav.example.com</small></label>
+                <label><span>Vault path</span><input id="kdbxPath" type="text" placeholder="vault.kdbx" /><small>Example: passwords/vault.kdbx</small></label>
+              </div>
+              <div class="field-row">
+                <label><span>WebDAV user</span><input id="wd-user" type="text" autocomplete="off" /></label>
+                <label><span>WebDAV password</span><input id="wd-pass" type="password" autocomplete="off" /><small>Enter it when changing credentials; blank keeps the saved password.</small></label>
+              </div>
+              <label><span>Save WebDAV credentials</span><select id="credentialStorage"><option value="local">Persist in this browser profile (default)</option><option value="session">This browser session</option></select></label>
+              <p class="hint">Session credentials are cleared when Chrome exits or the extension reloads.</p>
             </div>
-            <div class="field-row">
-              <label><span>WebDAV user</span><input id="wd-user" type="text" autocomplete="off" /></label>
-              <label><span>WebDAV password</span><input id="wd-pass" type="password" autocomplete="off" /><small>Enter it when changing credentials; blank keeps the saved password.</small></label>
-            </div>
-          </div>
 
-          <div class="panel-footer">
-            <button id="save-config" data-action="save-config" type="button">Save all settings</button>
-          </div>
+            <div class="section-actions panel-footer">
+              <button id="save-config" data-save-settings="connection" type="submit">Save connection</button>
+            </div>
+          </form>
         </div>
 
         <div id="panel-security" class="tab-panel" role="tabpanel" aria-labelledby="tab-security" hidden>
           <div class="settings-section">
-            <div class="section-heading">
-              <h2>Security</h2>
-              <span>Unlock and autofill behavior</span>
-            </div>
-            <div class="security-field-row">
-              <label><span>Credential storage</span><select id="credentialStorage"><option value="local">Persist in this browser profile (default)</option><option value="session">This browser session</option></select></label>
+            <div class="setting-with-action">
               <label><span>Idle lock timeout <em>(seconds; minimum 60)</em></span><input id="idleTimeoutSec" type="number" min="60" step="60" /></label>
+              <button id="save-security" data-save-settings="unlock" type="button" aria-label="Save lock settings">Save</button>
             </div>
-            <p class="hint">Persistent WebDAV credentials remain in this Chrome profile until cleared or the extension is removed. Session credentials disappear when Chrome fully exits or the extension reloads. The master password is never saved; Quick Unlock keeps only the Argon2 result until the idle timeout, explicit lock, extension reload, or browser restart.</p>
-            <div class="switch-grid">
-              <label class="switch-control">
-                <input id="autoFillSingleTotp" type="checkbox" />
-                <span class="switch-track" aria-hidden="true"></span>
-                <span>Fill TOTP with login</span>
-              </label>
-              <label class="switch-control">
-                <input id="autoSubmit" type="checkbox" />
-                <span class="switch-track" aria-hidden="true"></span>
-                <span>Submit after filling</span>
-              </label>
-            </div>
+
+            <section class="security-details" aria-labelledby="unlock-keyfile-heading">
+              <div class="security-details-header">
+                <span id="unlock-keyfile-heading">Existing unlock key file</span>
+              </div>
+              <div class="security-details-body">
+                <h3>On this device</h3>
+                <div id="unlock-keyfile-setting" class="keyfile-generator-row">
+                  <small id="unlock-keyfile-status">Not selected</small>
+                  <div class="keyfile-generator-actions">
+                    <button id="clear-unlock-keyfile" class="quiet-button" type="button" hidden>Clear</button>
+                    <button id="choose-unlock-keyfile" class="compact-button" type="button" aria-describedby="unlock-keyfile-hint">Choose and save…</button>
+                  </div>
+                </div>
+                <p id="unlock-keyfile-hint" class="hint unlock-keyfile-hint">Choosing a file immediately saves access to it in this browser for future unlocks.</p>
+                <div class="cloud-key-file">
+                  <h3>On WebDAV</h3>
+                  <div class="setting-with-action">
+                    <label><span>Key file path on WebDAV <em>(optional)</em></span><input id="keyfilePath" type="text" placeholder="passwords/vault.keyx" aria-describedby="cloud-keyfile-hint" /></label>
+                    <button id="save-keyfile" data-save-settings="keyfile" type="button">Save path</button>
+                  </div>
+                  <p id="cloud-keyfile-hint" class="hint unlock-keyfile-hint">Enter the path of a file already on WebDAV. If a local file is remembered, PassDav uses it first.</p>
+                </div>
+              </div>
+            </section>
 
             <section class="security-details">
               <div class="security-details-header">
-                <span>Database protection</span>
-                <small>Master password and local key file</small>
+                <span>Change database protection</span>
               </div>
               <div class="security-details-body">
                 <div class="security-subsection">
-                  <h3>Current unlock credentials</h3>
                   <label><span>Current master password</span><input id="current-kdbx-pass" type="password" autocomplete="current-password" /></label>
-                  <div id="unlock-keyfile-setting" class="keyfile-generator-row">
-                    <div>
-                      <strong>Local unlock key file <em>(optional)</em></strong>
-                      <small id="unlock-keyfile-status">Not selected</small>
-                    </div>
-                    <div class="keyfile-generator-actions">
-                      <button id="clear-unlock-keyfile" class="quiet-button" type="button" hidden>Clear</button>
-                      <button id="choose-unlock-keyfile" class="compact-button" type="button">Choose and remember…</button>
-                    </div>
-                  </div>
-                  <p class="hint unlock-keyfile-hint">PassDav remembers only Chrome's permission to this file, not its contents or master password. Select it once here, then unlock normally from the popup.</p>
                 </div>
 
                 <div class="security-subsection">
-                  <h3>Change database protection</h3>
                   <p class="hint">PassDav verifies the current password, confirms the newly encrypted KDBX can be reopened, saves the old encrypted file under Backups, and uses the WebDAV ETag to prevent overwriting a newer remote version.</p>
                   <div class="keyfile-generator-row keyfile-single-row">
                     <div>
@@ -108,18 +105,15 @@
                     </div>
                   </div>
                   <p class="hint keyfile-safety-hint">The selected or generated key file is kept only in this page until saving. PassDav never uploads or stores the key file itself. Keep a separate backup: the Vault cannot be opened without it after it is added.</p>
-                  <div class="field-row">
+                  <div class="setting-with-action protection-fields">
                     <label><span>New master password</span><input id="changed-kdbx-pass" type="password" autocomplete="new-password" /></label>
                     <label><span>Confirm new master password</span><input id="confirm-changed-kdbx-pass" type="password" autocomplete="new-password" /></label>
+                    <button id="apply-protection" type="button">Apply changes</button>
                   </div>
                   <p class="create-warning">Leave both new password fields blank to keep the current master password. A successful credential change locks PassDav and clears Quick Unlock.</p>
                 </div>
               </div>
             </section>
-          </div>
-
-          <div class="panel-footer">
-            <button id="save-security" data-action="save-config" type="button">Save all settings</button>
           </div>
         </div>
 
@@ -129,7 +123,7 @@
               <h2>Create a new database</h2>
               <span>Creates only when the remote file does not exist</span>
             </div>
-            <p class="hint create-hint">PassDav uses the connection currently entered under Settings and saves it first. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).</p>
+            <p class="hint create-hint">PassDav saves the details under Cloud connection before creating the database. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).</p>
             <label><span>Database name</span><input id="database-name" type="text" maxlength="128" placeholder="My Vault" /><small>Display name inside KeePass; this is not the password or the Vault filename.</small></label>
             <div class="field-row">
               <label><span>New master password</span><input id="new-kdbx-pass" type="password" autocomplete="new-password" /></label>
@@ -137,8 +131,8 @@
             </div>
             <p class="create-warning">Use a unique password. PassDav does not save it and cannot recover it. Keyfile-based database creation is not supported yet.</p>
           </div>
-          <div class="panel-footer">
-            <button id="create-vault" class="secondary-button" type="button">Save settings &amp; create database</button>
+          <div class="section-actions panel-footer">
+            <button id="create-vault" class="secondary-button" type="button">Create database</button>
           </div>
         </div>
 
@@ -170,7 +164,7 @@
             <div id="health-summary" class="health-summary" hidden></div>
             <div id="health-issues" class="health-issues"></div>
           </div>
-          <div class="panel-footer">
+          <div class="section-actions panel-footer">
             <button id="run-health-report" class="secondary-button" type="button">Run offline report</button>
           </div>
         </div>

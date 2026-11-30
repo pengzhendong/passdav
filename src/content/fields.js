@@ -27,7 +27,6 @@ const BUTTON_QUERY =
  * @property {HTMLInputElement|null} totp
  * @property {HTMLInputElement[]|null} totpInputs   segmented TOTP fields (6-ish small inputs)
  * @property {HTMLFormElement|null} form
- * @property {HTMLElement|null} submitButton
  */
 
 function lowerAttr(el, name) {
@@ -147,7 +146,6 @@ export function getAllCombinations() {
         totp: null,
         totpInputs: null,
         form: inputForm,
-        submitButton: null,
       };
       const existing = combinations.find((c) => c.form && c.form === combo.form);
       if (existing) {
@@ -176,7 +174,6 @@ export function getAllCombinations() {
           totp: input,
           totpInputs: null,
           form: inputForm,
-          submitButton: null,
         });
       }
       usernameField = null;
@@ -195,7 +192,6 @@ export function getAllCombinations() {
       totp: null,
       totpInputs: null,
       form: usernameField.form,
-      submitButton: null,
     });
   }
 
@@ -238,7 +234,6 @@ function handleSegmentedTOTPFields(inputs, combinations) {
           totp: null,
           totpInputs,
           form,
-          submitButton: null,
         });
       }
     }
@@ -327,7 +322,6 @@ export function combinationsFromCustomFields(custom) {
   const username = find(custom.usernameSelector);
   const password = find(custom.passwordSelector);
   const totp = find(custom.totpSelector);
-  const submitButton = find(custom.submitSelector);
   if (!username && !password && !totp) return [];
   return [
     {
@@ -337,7 +331,6 @@ export function combinationsFromCustomFields(custom) {
       totp: totp || null,
       totpInputs: null,
       form: (username || password || totp)?.form || null,
-      submitButton: submitButton || null,
     },
   ];
 }

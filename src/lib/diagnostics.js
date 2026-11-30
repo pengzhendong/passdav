@@ -24,8 +24,6 @@ export function buildRedactedDiagnostics({
       credentialStorage: config.credentialStorage || 'local',
       idleTimeoutSec: Number(config.idleTimeoutSec) || null,
       quickUnlockAvailable: Boolean(quickUnlockAvailable),
-      autoFillSingleTotp: config.autoFillSingleTotp === true,
-      autoSubmit: config.autoSubmit === true,
     },
     runtime: {
       locked: session.locked !== false,

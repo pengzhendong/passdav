@@ -1,4 +1,5 @@
 import { MSG } from '../lib/messages.js';
+import { CONNECTION_STORAGE_KEYS } from '../lib/credentials.js';
 import { chromeFaviconUrl, faviconFallback } from '../lib/favicon.js';
 import { filterEntriesForPopup, groupEntriesForPage } from '../lib/entry-sort.js';
 import { lockedViewModel, unlockInputModel } from '../lib/popup-state.js';
@@ -27,6 +28,8 @@ if (standaloneMode) document.documentElement.classList.add('standalone-window');
 let state = { locked: true, hasWebdavAuth: false, configured: false };
 let stateReady = false;
 let unlockRequestPending = false;
+let connectionRefreshTimer = null;
+let refreshGeneration = 0;
 let unlockAttemptId = 0;
 let timingStatusTimer = null;
 let activePageUrl = '';
@@ -34,7 +37,8 @@ let collapsedGroups = new Set();
 let passwordGeneratorOpen = false;
 let popupToastTimer = null;
 let localKeyFileHandle = null;
-let localKeyFilePermission = 'unknown';
+let localKeyFileAccess = 'unknown';
+let localKeyFileStorageError = false;
 let localKeyFileRemembered = false;
 const passwordPreviews = new Set();
 const PASSWORD_EYE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>';
@@ -42,7 +46,7 @@ const persistentFileHandlesSupported = supportsPersistentFileHandles(window);
 const COLLAPSED_GROUPS_KEY = 'passdav:collapsed-groups';
 const PASSWORD_GENERATOR_OPTIONS_KEY = 'passdav:password-generator-options';
 const PASSWORD_HISTORY_KEY = 'passdav:generated-password-history';
-const UNLOCK_TIMING_DISPLAY_MS = 1200;
+const UNLOCK_TIMING_DISPLAY_MS = 5000;
 const VISIBLE_ENTRY_LIMIT = 5;
 const DEFAULT_GENERATOR_OPTIONS = Object.freeze({
   length: 16,
@@ -113,6 +117,14 @@ async function init() {
     if (document.hidden) clearPasswordPreviews();
   });
   window.addEventListener('pagehide', clearPasswordPreviews);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if ((area !== 'local' && area !== 'session') || !CONNECTION_STORAGE_KEYS.some((key) => Object.hasOwn(changes, key))) return;
+    if (connectionRefreshTimer !== null) clearTimeout(connectionRefreshTimer);
+    connectionRefreshTimer = setTimeout(() => {
+      connectionRefreshTimer = null;
+      if (state.locked && !$('#unlock-submit').disabled) void refresh();
+    }, 50);
+  });
   try {
     await Promise.all([
       loadCollapsedGroups(),
@@ -127,8 +139,10 @@ async function init() {
 }
 
 async function refresh() {
+  const generation = ++refreshGeneration;
   clearPasswordPreviews();
   const res = await send(MSG.GET_STATE);
+  if (generation !== refreshGeneration) return false;
   if (!res?.ok) {
     stateReady = false;
     renderPopupView();
@@ -477,11 +491,11 @@ async function onUnlock(e) {
       return;
     }
     if (state.hasWebdavPermission === false) {
-      showError('Open Settings and save again to grant access only to your WebDAV server.');
+      showError('Grant PassDav access to the WebDAV server in Chrome extension settings.');
       return;
     }
     if (!state.hasWebdavAuth) {
-      showError('Open Settings, enter the WebDAV user and password, then click Save all settings.');
+      showError('Open Cloud connection, enter the WebDAV user and password, then click Save connection.');
       return;
     }
     const password = $('#kdbx-pass').value;
@@ -503,32 +517,29 @@ async function onUnlock(e) {
       );
       return;
     }
-    const quickUnlock = res?.data?.quickUnlock === true;
     const timings = res?.data?.timings;
     $('#kdbx-pass').value = '';
     if (!localKeyFileRemembered) {
       localKeyFileHandle = null;
-      localKeyFilePermission = 'unknown';
+      localKeyFileAccess = 'unknown';
     }
     await refresh();
     if (standaloneUnlock) {
       window.close();
       return;
     }
-    const timingText = Number.isFinite(Number(timings?.localReadyMs))
-      ? tr('localReadyTiming', {
-        ready: formatCompactDuration(timings.localReadyMs),
-        sync: formatCompactDuration(timings?.totalMs),
-        decrypt: formatCompactDuration(timings?.argon2Ms),
-      })
-      : quickUnlock
-        ? tr('quickUnlockTiming', { total: formatCompactDuration(timings?.totalMs) })
-        : tr('unlockTiming', {
-          total: formatCompactDuration(timings?.totalMs),
-          decrypt: formatCompactDuration(timings?.argon2Ms),
-          sync: formatCompactDuration(timings?.webdavMs),
-        });
-    showTimingStatus(timingText, UNLOCK_TIMING_DISPLAY_MS);
+    const timingParts = [tr('unlockTiming', {
+      total: formatCompactDuration(timings?.totalMs),
+      decrypt: formatCompactDuration(timings?.decryptMs),
+      webdav: formatCompactDuration(timings?.webdavMs),
+    })];
+    if (Number.isFinite(timings?.localReadyMs)) {
+      timingParts.unshift(tr('localReadyTiming', { ready: formatCompactDuration(timings.localReadyMs) }));
+    }
+    if (Number.isFinite(timings?.keyfileMs)) {
+      timingParts.push(tr('unlockKeyfileTiming', { keyfile: formatCompactDuration(timings.keyfileMs) }));
+    }
+    showTimingStatus(timingParts.join(' · '), UNLOCK_TIMING_DISPLAY_MS);
   } catch (error) {
     if (attemptId !== unlockAttemptId) return;
     unlockRequestPending = false;
@@ -563,22 +574,30 @@ function updateLocalKeyFileRow() {
   const name = $('#local-keyfile-name');
   if (localKeyFileHandle) {
     const filename = localKeyFileHandle.name || tr('Local key file');
-    const permissionNeeded = localKeyFilePermission === 'prompt' || localKeyFilePermission === 'denied';
-    name.textContent = permissionNeeded
-      ? tr('{name} · permission needed', { name: filename })
-      : filename;
-    name.title = permissionNeeded
-      ? tr('Click Unlock to grant access to the remembered key file')
-      : filename;
+    if (localKeyFileAccess === 'unavailable') {
+      name.textContent = tr('{name} · unavailable', { name: filename });
+      name.title = tr('The remembered key file is unavailable. Choose it again.');
+    } else if (localKeyFileAccess === 'prompt' || localKeyFileAccess === 'denied') {
+      name.textContent = tr('{name} · permission needed', { name: filename });
+      name.title = localKeyFileAccess === 'prompt'
+        ? tr('Click Unlock to grant access to the remembered key file')
+        : tr('Permission to read the remembered key file is required. Choose the file again if permission was denied.');
+    } else {
+      name.textContent = filename;
+      name.title = filename;
+    }
+  } else if (localKeyFileStorageError) {
+    name.textContent = tr('Could not load the remembered key file');
+    name.title = name.textContent;
   } else {
     const remoteConfigured = state.hasKeyfile === true;
     const label = remoteConfigured
       ? 'Using WebDAV key file'
-      : 'Choose once in Security settings';
+      : 'Choose a file under Unlock and security';
     name.textContent = tr(label);
     name.title = tr(remoteConfigured
-      ? 'The WebDAV key file configured in Settings will be used'
-      : 'Select and remember a local key file in Security settings');
+      ? 'The WebDAV key file configured under Unlock and security will be used'
+      : 'Select and save a local key file under Unlock and security');
   }
   $('#remember-local-keyfile').disabled = !localKeyFileHandle;
   $('#remember-local-keyfile').checked = localKeyFileRemembered;
@@ -611,27 +630,32 @@ async function onRememberLocalKeyFileChange(event) {
 async function loadRememberedLocalKeyFile() {
   if (!persistentFileHandlesSupported) return;
   try {
-    const handle = await getRememberedKeyFileHandle();
-    if (!handle) return;
-    localKeyFileHandle = handle;
-    localKeyFileRemembered = true;
-    const result = await readFileHandle(handle);
-    localKeyFilePermission = result.permission;
-    updateUnlockMode();
+    localKeyFileHandle = await getRememberedKeyFileHandle();
   } catch {
-    await clearRememberedKeyFileHandle().catch(() => {});
-    localKeyFileHandle = null;
-    localKeyFilePermission = 'unknown';
-    localKeyFileRemembered = false;
+    localKeyFileStorageError = true;
+    return;
+  }
+  if (!localKeyFileHandle) return;
+
+  localKeyFileRemembered = true;
+  try {
+    const result = await readFileHandle(localKeyFileHandle);
+    localKeyFileAccess = result.permission;
+  } catch {
+    localKeyFileAccess = 'unavailable';
   }
 }
 
 async function clearLocalKeyFile() {
-  localKeyFileHandle = null;
-  localKeyFilePermission = 'unknown';
-  localKeyFileRemembered = false;
-  if (persistentFileHandlesSupported) await clearRememberedKeyFileHandle().catch(() => {});
-  updateUnlockMode();
+  try {
+    if (persistentFileHandlesSupported) await clearRememberedKeyFileHandle();
+    localKeyFileHandle = null;
+    localKeyFileAccess = 'unknown';
+    localKeyFileRemembered = false;
+    updateUnlockMode();
+  } catch (error) {
+    showError(error?.message || 'Unable to clear the remembered key file');
+  }
 }
 
 async function readSelectedLocalKeyFile() {
@@ -640,11 +664,13 @@ async function readSelectedLocalKeyFile() {
   try {
     result = await readFileHandle(localKeyFileHandle, { requestPermission: true });
   } catch {
+    localKeyFileAccess = 'unavailable';
+    updateLocalKeyFileRow();
     throw new Error('The remembered key file is unavailable. Choose it again.');
   }
-  localKeyFilePermission = result.permission;
+  localKeyFileAccess = result.permission;
+  updateLocalKeyFileRow();
   if (!result.file) {
-    updateLocalKeyFileRow();
     throw new Error('Permission to read the remembered key file is required. Choose the file again if permission was denied.');
   }
   return readLocalKeyFileBase64(result.file);

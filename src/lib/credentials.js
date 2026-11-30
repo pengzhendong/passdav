@@ -12,6 +12,7 @@ import { DEFAULT_LANGUAGE, normalizeLanguage, setLanguage } from './i18n.js';
 const KEY_CONFIG = 'passdav:config';
 const KEY_CRED = 'passdav:cred';
 const KEY_SESSION_CRED = 'passdav:session-cred';
+export const CONNECTION_STORAGE_KEYS = [KEY_CONFIG, KEY_CRED, KEY_SESSION_CRED];
 const ALARM_IDLE = 'passdav:idle';
 
 // Immediate fallback while a storage write is completing.
@@ -28,8 +29,6 @@ const DEFAULT_CONFIG = {
   strategy: STRATEGY.REMEMBER,
   credentialStorage: CREDENTIAL_STORAGE.LOCAL,
   idleTimeoutSec: DEFAULT_IDLE_TIMEOUT_SEC,
-  autoSubmit: false,
-  autoFillSingleTotp: false,
   language: DEFAULT_LANGUAGE,
 };
 
@@ -52,8 +51,6 @@ function normalizeConfig(cfg = {}) {
     idleTimeoutSec: Number.isFinite(timeout) && timeout >= 60
       ? Math.min(Math.floor(timeout), 24 * 60 * 60)
       : DEFAULT_CONFIG.idleTimeoutSec,
-    autoSubmit: cfg.autoSubmit === true,
-    autoFillSingleTotp: cfg.autoFillSingleTotp === true,
     language: normalizeLanguage(cfg.language),
     ...(typeof cfg.webdavUser === 'string' ? { webdavUser: cfg.webdavUser.trim() } : {}),
   };
@@ -68,10 +65,10 @@ export async function getConfig() {
   return normalized;
 }
 
-/** @param {Config} cfg */
-export async function saveConfig(cfg) {
+/** @param {Config} cfg @param {{user:string,pass:string}} [verifiedCredential] */
+export async function saveConfig(cfg, verifiedCredential) {
   const previous = await getConfig();
-  const currentCredential = (await readCredential(previous.credentialStorage)) || memCred;
+  const currentCredential = verifiedCredential || (await readCredential(previous.credentialStorage)) || memCred;
   const normalized = normalizeConfig(cfg);
   await chrome.storage.local.set({ [KEY_CONFIG]: normalized });
   setLanguage(normalized.language);
@@ -81,6 +78,7 @@ export async function saveConfig(cfg) {
   } else if (previous.credentialStorage !== normalized.credentialStorage) {
     await removeCredentialFrom(previous.credentialStorage);
   }
+  if (verifiedCredential) memCred = { ...verifiedCredential };
   restartIdleTimer();
 }
 

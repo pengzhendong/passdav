@@ -1,7 +1,7 @@
 // PassDav service worker — message hub, vault fetch/decrypt, idle lock.
 import { MSG } from '../lib/messages.js';
 import * as store from '../lib/kdbx-store.js';
-import { assertSafeWebdavUrl } from '../lib/webdav.js';
+import { assertSafeWebdavUrl, fetchKdbx } from '../lib/webdav.js';
 import * as cred from '../lib/credentials.js';
 import {
   clearArgon2Session,
@@ -25,7 +25,7 @@ import {
 import { createSerializedTaskQueue } from './serialized-task-queue.js';
 import { createVaultSessionState } from './vault-session-state.js';
 import { canHandleEntryMessage, handleEntryMessage } from './entry-message-handler.js';
-import { unlockVault } from './unlock-controller.js';
+import { assertKdbxFile, unlockVault } from './unlock-controller.js';
 import { createVaultWriteController } from './vault-write-controller.js';
 import {
   safeClearCachedVault,
@@ -37,6 +37,7 @@ import contentStyles from '../content/content.css?inline';
 const contentScriptFile = 'passdav-content.js';
 
 const persistQueue = createSerializedTaskQueue();
+const settingsQueue = createSerializedTaskQueue();
 const vaultSession = createVaultSessionState();
 const fillSessions = createFillSessionStore();
 const manualFillSessions = createFillSessionStore({ ttlMs: 10 * 1000 });
@@ -138,8 +139,6 @@ async function handle(msg, sender) {
         hasKeyfile: Boolean(cfg.keyfilePath),
         strategy: cfg.strategy,
         idleTimeoutSec: cfg.idleTimeoutSec,
-        autoSubmit: cfg.autoSubmit,
-        autoFillSingleTotp: cfg.autoFillSingleTotp,
         language: cfg.language,
         hasWebdavAuth: await cred.hasWebdavAuth(),
         hasWebdavPermission: await hasWebdavPermission(cfg),
@@ -265,7 +264,6 @@ async function handle(msg, sender) {
       return {
         manualFillToken: manualFillSessions.issue(
           manualFillBinding(tabId, pageUrl, entryId),
-          2,
         ),
       };
     }
@@ -287,17 +285,13 @@ async function handle(msg, sender) {
           )) {
         throw new Error('Entry does not match this page');
       }
-      const cfg = await cred.getConfig();
       return {
         entry: {
           id: entry.id,
           title: entry.title,
           username: entry.username,
           password: entry.password,
-          hasTotp: Boolean(entry.totp),
         },
-        autoSubmit: cfg.autoSubmit,
-        autoFillSingleTotp: cfg.autoFillSingleTotp,
       };
     }
 
@@ -328,11 +322,7 @@ async function handle(msg, sender) {
       if (!fillSessions.consume(msg.fillToken, binding)) {
         throw new Error('Fill confirmation expired; click the PassDav icon again');
       }
-      if (!store.entryMatchesUrl(entry.id, pageUrl)
-          && !manualFillSessions.consume(
-            msg.manualFillToken,
-            manualFillBinding(binding.tabId, pageUrl, entry.id),
-          )) {
+      if (!store.entryMatchesUrl(entry.id, pageUrl)) {
         throw new Error('Entry does not match this page');
       }
       await markActivity();
@@ -437,33 +427,39 @@ async function handle(msg, sender) {
       return { cleared: true };
     }
 
-    case MSG.SAVE_CONFIG: {
+    case MSG.SAVE_CONFIG:
+    case MSG.PATCH_CONFIG: {
       requireExtensionUi(sender);
-      const previous = await cred.getConfig();
-      if (msg.config?.url) {
-        assertSafeWebdavUrl(joinUrl(msg.config.url, msg.config.kdbxPath));
-        if (msg.config.keyfilePath) assertSafeWebdavUrl(joinUrl(msg.config.url, msg.config.keyfilePath));
+      const submitted = msg.type === MSG.PATCH_CONFIG ? msg.configPatch : (msg.configPatch ?? msg.config);
+      if (!submitted || typeof submitted !== 'object' || Array.isArray(submitted)) {
+        throw new Error('No settings were received.');
       }
-      const vaultChanged = joinUrl(previous.url, previous.kdbxPath)
-        !== joinUrl(msg.config?.url, msg.config?.kdbxPath);
-      if (vaultChanged) {
-        await persistQueue.wait({
-          timeoutMs: 60 * 1000,
-          timeoutMessage: 'A Vault write is still in progress. Save settings again after it finishes.',
-        });
-      }
-      await cred.saveConfig(msg.config);
-      vaultSession.setIdleTimeout((await cred.getConfig()).idleTimeoutSec);
-      if (vaultChanged) {
-        await safeClearCachedVault();
-        await cred.lock();
-        store.clear();
-        clearFillCapabilities();
-        vaultSession.setReadOnly();
-      } else if (store.isLoaded()) {
-        await markActivity();
-      }
-      return { saved: true };
+      return settingsQueue.enqueue(async () => {
+        const previous = await cred.getConfig();
+        const config = msg.configPatch ? { ...previous, ...msg.configPatch } : msg.config;
+        if (config?.url) {
+          assertSafeWebdavUrl(joinUrl(config.url, config.kdbxPath));
+          if (config.keyfilePath) assertSafeWebdavUrl(joinUrl(config.url, config.keyfilePath));
+        }
+        const vaultChanged = joinUrl(previous.url, previous.kdbxPath)
+          !== joinUrl(config?.url, config?.kdbxPath);
+        const save = () => saveVaultSettings(config, vaultChanged);
+        if (vaultChanged || previous.keyfilePath !== (config?.keyfilePath || '')) {
+          return persistQueue.enqueue(save, {
+            timeoutMs: 60 * 1000,
+            timeoutMessage: 'A Vault write is still in progress. Save settings again after it finishes.',
+          });
+        }
+        return save();
+      });
+    }
+
+    case MSG.SAVE_CONNECTION: {
+      requireExtensionUi(sender);
+      return settingsQueue.enqueue(() => persistQueue.enqueue(() => saveWebdavConnection(msg), {
+        timeoutMs: 60 * 1000,
+        timeoutMessage: 'A Vault write is still in progress. Save settings again after it finishes.',
+      }));
     }
 
     case MSG.GET_CONFIG: {
@@ -479,14 +475,18 @@ async function handle(msg, sender) {
         const user = boundedString(msg.webdavUser, 'WebDAV user');
         const pass = boundedString(msg.webdavPass, 'WebDAV password');
         if (!user || !pass) throw new Error('WebDAV user and password are required');
-        await cred.saveCredential({ user, pass });
+        return settingsQueue.enqueue(async () => {
+          await cred.saveCredential({ user, pass });
+          return { saved: true };
+        });
       }
-      return { saved: true };
 
     case MSG.CLEAR_CREDENTIAL:
       requireExtensionUi(sender);
-      await cred.clearCredential();
-      return { cleared: true };
+      return settingsQueue.enqueue(async () => {
+        await cred.clearCredential();
+        return { cleared: true };
+      });
 
     case MSG.RESTORE_BACKUP: {
       requireExtensionUi(sender);
@@ -496,6 +496,72 @@ async function handle(msg, sender) {
     default:
       throw new Error('Unknown message: ' + msg.type);
   }
+}
+
+async function saveVaultSettings(config, vaultChanged, auth) {
+  await cred.saveConfig(config, auth);
+  vaultSession.setIdleTimeout((await cred.getConfig()).idleTimeoutSec);
+  if (vaultChanged) {
+    await safeClearCachedVault();
+    await cred.lock();
+    store.clear();
+    clearFillCapabilities();
+    vaultSession.setReadOnly();
+  } else if (store.isLoaded()) {
+    await markActivity();
+  }
+  return { saved: true };
+}
+
+async function saveWebdavConnection({ connection, webdavPass }) {
+  const url = boundedString(connection?.url, 'WebDAV URL').trim();
+  const kdbxPath = boundedString(connection?.kdbxPath, 'Vault path').trim();
+  const user = boundedString(connection?.webdavUser, 'WebDAV user').trim();
+  const pass = boundedString(webdavPass, 'WebDAV password');
+  if (!url) throw new Error('Enter the WebDAV Base URL.');
+  if (!kdbxPath) throw new Error('Enter the Vault path.');
+
+  const previous = await cred.getConfig();
+  const auth = pass ? { user, pass } : await cred.getWebdavAuth();
+  if (!user || !auth?.pass || auth.user !== user) {
+    throw new Error('Enter the WebDAV username and password to check the connection.');
+  }
+
+  const fullUrl = joinUrl(url, kdbxPath);
+  const config = {
+    ...previous,
+    url,
+    kdbxPath,
+    webdavUser: user,
+    credentialStorage: connection.credentialStorage,
+  };
+  if (config.keyfilePath) assertSafeWebdavUrl(joinUrl(url, config.keyfilePath));
+  const vaultChanged = joinUrl(previous.url, previous.kdbxPath) !== fullUrl;
+  const cached = pass || vaultChanged ? null : await safeGetCachedVault(fullUrl);
+
+  let result;
+  try {
+    result = await fetchKdbx(fullUrl, auth, cached?.etag || null);
+  } catch (error) {
+    if (error.status === 401) throw new Error('WebDAV rejected the username or password.');
+    if (error.status === 403) throw new Error('This WebDAV account cannot read the vault.');
+    if (error.status === 404) throw new Error('Vault file not found. Check the WebDAV URL and Vault path.');
+    if (error.isNetworkError) throw new Error('Could not download the vault. Check the WebDAV URL and network.');
+    throw error;
+  }
+
+  const buffer = result.notModified ? cached?.buffer : result.buffer;
+  try {
+    assertKdbxFile(buffer, kdbxPath);
+  } catch {
+    throw new Error('The server returned a file that is not a KeePass database. Check the Vault path.');
+  }
+
+  await saveVaultSettings(config, vaultChanged, auth);
+  const cachedVault = result.notModified && result.etag === cached?.etag
+    ? true
+    : await safeSaveCachedVault(fullUrl, buffer, result.etag);
+  return { saved: true, cached: cachedVault };
 }
 
 /** Join a base URL and a vault path, tolerating leading slashes. */

@@ -3,7 +3,7 @@ export function lockedViewModel(state = {}) {
   if (!state.configured) {
     return {
       canUnlock: false,
-      message: 'Set the WebDAV server and Vault path first.',
+      message: 'Save the WebDAV URL and Vault path under Cloud connection.',
       tone: 'warning',
       showSettings: true,
     };

@@ -1,5 +1,5 @@
 const DEFAULT_TTL_MS = 15 * 1000;
-const DEFAULT_USES = 2;
+const DEFAULT_USES = 1;
 
 function randomToken() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -16,8 +16,7 @@ function sameBinding(left, right) {
 
 /**
  * Short-lived capability tokens for sensitive content-script operations.
- * The token is bound to one tab/frame/page and is intentionally single-use
- * by default; the fill flow gets a second use for an optional TOTP request.
+ * The token is bound to one tab/frame/page and is single-use by default.
  */
 export function createFillSessionStore({
   ttlMs = DEFAULT_TTL_MS,

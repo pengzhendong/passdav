@@ -17,7 +17,6 @@ let cachePromise = null;
  * @property {string|null} passwordSelector
  * @property {string|null} totpSelector
  * @property {string[]} stringFieldSelectors
- * @property {string|null} submitSelector
  */
 
 /** @returns {CustomFields|null} */

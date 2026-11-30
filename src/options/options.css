@@ -48,9 +48,8 @@ h1 {
   min-height: 32px;
   flex-direction: row;
   align-items: center;
-  gap: 6px;
   margin: 0;
-  padding: 0 8px;
+  padding: 0;
   color: var(--muted);
   background: transparent;
   border-radius: 8px;
@@ -62,6 +61,8 @@ h1 {
   background: #eef2f7;
 }
 .language-switcher > svg {
+  position: absolute;
+  left: 8px;
   width: 16px;
   height: 16px;
   fill: none;
@@ -72,9 +73,11 @@ h1 {
   pointer-events: none;
 }
 .language-switcher::after {
+  position: absolute;
+  right: 8px;
   width: 5px;
   height: 5px;
-  margin: -3px 1px 0 0;
+  margin-top: -3px;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   content: '';
@@ -83,8 +86,8 @@ h1 {
 }
 .language-switcher select {
   width: auto;
-  max-width: 54px;
-  padding: 0;
+  min-height: 32px;
+  padding: 0 20px 0 29px;
   color: inherit;
   background: transparent;
   border: 0;
@@ -116,6 +119,7 @@ h2 {
 }
 .settings-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 7px;
   background: #f1f5f9;
@@ -189,75 +193,6 @@ label small {
   font-size: 10px;
   line-height: 1.25;
 }
-.security-field-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(210px, 0.65fr);
-  gap: 12px;
-}
-.security-field-row select,
-.security-field-row input {
-  width: 100%;
-}
-.switch-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-label.switch-control {
-  position: relative;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  margin: 0;
-  padding: 6px 8px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  cursor: pointer;
-}
-label.switch-control > input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-}
-label.switch-control > span:last-child {
-  color: var(--text);
-  font-size: 11px;
-  line-height: 1.25;
-}
-.switch-track {
-  position: relative;
-  flex: 0 0 auto;
-  width: 28px;
-  height: 16px;
-  background: #cbd5e1;
-  border-radius: 999px;
-  transition: background 120ms ease;
-}
-.switch-track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  background: #fff;
-  border-radius: 50%;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.24);
-  transition: transform 120ms ease;
-}
-.switch-control > input:checked + .switch-track {
-  background: var(--accent);
-}
-.switch-control > input:checked + .switch-track::after {
-  transform: translateX(12px);
-}
-.switch-control > input:focus-visible + .switch-track {
-  outline: 2px solid var(--accent-border);
-  outline-offset: 2px;
-}
 .security-details {
   margin-top: 10px;
   overflow: hidden;
@@ -283,11 +218,43 @@ label.switch-control > span:last-child {
 .security-details-body {
   padding: 11px 10px 12px;
 }
-.security-subsection h3 {
+.security-details-body h3 {
   margin: 0 0 8px;
   color: var(--text);
   font-size: 11px;
   font-weight: 600;
+}
+.setting-with-action {
+  display: grid;
+  grid-template-columns: repeat(var(--field-count, 1), minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 10px;
+}
+.setting-with-action label {
+  margin: 0;
+}
+.setting-with-action input,
+.setting-with-action button {
+  padding-block: 7px;
+  line-height: 1.4;
+}
+.setting-with-action button {
+  white-space: nowrap;
+}
+.cloud-key-file {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+}
+.section-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+}
+.protection-fields {
+  --field-count: 2;
+  margin-bottom: 10px;
 }
 .security-subsection + .security-subsection {
   margin-top: 12px;
@@ -595,17 +562,10 @@ button.recycle-restore {
   border-radius: 8px;
 }
 .panel-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 14px;
   min-height: 62px;
   padding: 12px 20px;
   background: #fbfdff;
   border-top: 1px solid var(--border);
-}
-.panel-footer button {
-  flex: 0 0 auto;
 }
 .msg {
   position: fixed;
@@ -661,7 +621,7 @@ button.recycle-restore {
     padding: 6px;
   }
   button.settings-tab {
-    flex: 1 1 0;
+    flex: 1 0 auto;
     padding: 7px 5px;
     font-size: 11px;
   }
@@ -672,8 +632,7 @@ button.recycle-restore {
     margin: 0 14px;
   }
   .field-row,
-  .security-field-row,
-  .switch-grid,
+  .setting-with-action,
   .health-summary {
     grid-template-columns: 1fr;
   }
@@ -681,11 +640,9 @@ button.recycle-restore {
     justify-content: flex-end;
   }
   .panel-footer {
-    align-items: stretch;
-    flex-direction: column;
     padding: 12px 14px 14px;
   }
-  .panel-footer button {
+  .section-actions button {
     width: 100%;
   }
   .msg {

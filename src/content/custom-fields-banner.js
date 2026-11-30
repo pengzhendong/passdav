@@ -1,6 +1,6 @@
 // Custom login fields picker — adapted from KeePassXC-Browser
 // content/custom-fields-banner.js. A multi-step guided selector that lets the
-// user override auto-detection for a site: pick username → password → totp → submit.
+// user override auto-detection for a site: pick username, password, and TOTP fields.
 // Stored per-origin via content/custom-fields.js.
 import { getCustomFields, saveCustomFields, selectorFor } from './custom-fields.js';
 import { tr } from '../lib/i18n.js';
@@ -9,10 +9,9 @@ const STEP_NONE = 0;
 const STEP_USERNAME = 1;
 const STEP_PASSWORD = 2;
 const STEP_TOTP = 3;
-const STEP_SUBMIT = 4;
+const STEP_REVIEW = 4;
 
 const INPUT_QUERY = 'input:not([disabled]):not([type=button]):not([type=radio]):not([type=checkbox]):not([type=hidden]):not([type=submit]):not([type=image]), select, textarea';
-const SUBMIT_QUERY = 'button, input[type=submit]';
 
 let bannerEl = null;
 let hoverEl = null;
@@ -21,7 +20,6 @@ const selection = {
   usernameSelector: null,
   passwordSelector: null,
   totpSelector: null,
-  submitSelector: null,
   stringFieldSelectors: [],
 };
 
@@ -52,7 +50,7 @@ function renderBanner(currentStep) {
     [STEP_USERNAME]: 'Click the USERNAME field',
     [STEP_PASSWORD]: 'Click the PASSWORD field',
     [STEP_TOTP]: 'Click the TOTP field (or skip)',
-    [STEP_SUBMIT]: 'Click the SUBMIT button (or skip)',
+    [STEP_REVIEW]: 'Save the selected fields',
   };
   b.innerHTML = `<span class="passdav-picker-title">${tr('PassDav · custom fields')}</span>
     <span class="passdav-picker-step">${tr(labels[currentStep])}</span>
@@ -60,7 +58,7 @@ function renderBanner(currentStep) {
   const btns = b.querySelector('.passdav-picker-buttons');
   const skip = mkBtn('Skip', () => advance());
   const reset = mkBtn('Reset', () => {
-    Object.assign(selection, { usernameSelector: null, passwordSelector: null, totpSelector: null, submitSelector: null });
+    Object.assign(selection, { usernameSelector: null, passwordSelector: null, totpSelector: null });
     renderBanner(STEP_USERNAME);
   });
   const cancel = mkBtn('Cancel', destroy);
@@ -69,7 +67,7 @@ function renderBanner(currentStep) {
     toast('Custom fields saved for this site');
     destroy();
   });
-  if (currentStep !== STEP_SUBMIT) {
+  if (currentStep !== STEP_REVIEW) {
     btns.append(skip, reset, cancel);
   } else {
     btns.append(confirm, reset, cancel);
@@ -79,7 +77,7 @@ function renderBanner(currentStep) {
 }
 
 function onHover(e) {
-  const el = e.target.closest(INPUT_QUERY + ', ' + SUBMIT_QUERY);
+  const el = step !== STEP_REVIEW && e.target.closest(INPUT_QUERY);
   if (!el || el === hoverEl) return;
   clearHover();
   hoverEl = el;
@@ -94,11 +92,11 @@ function clearHover() {
 }
 
 function onPick(e) {
-  if (step === STEP_NONE) return;
+  if (step === STEP_NONE || step === STEP_REVIEW) return;
   if (!e.isTrusted) return;
   // ignore clicks on our own banner
   if (e.target.closest('.passdav-picker-banner')) return;
-  const el = e.target.closest(step === STEP_SUBMIT ? SUBMIT_QUERY : INPUT_QUERY);
+  const el = e.target.closest(INPUT_QUERY);
   if (!el) return;
   e.preventDefault();
   e.stopPropagation();
@@ -107,7 +105,6 @@ function onPick(e) {
   if (step === STEP_USERNAME) selection.usernameSelector = sel;
   else if (step === STEP_PASSWORD) selection.passwordSelector = sel;
   else if (step === STEP_TOTP) selection.totpSelector = sel;
-  else if (step === STEP_SUBMIT) selection.submitSelector = sel;
   advance();
 }
 
@@ -115,7 +112,7 @@ function advance() {
   clearHover();
   if (step === STEP_USERNAME) renderBanner(STEP_PASSWORD);
   else if (step === STEP_PASSWORD) renderBanner(STEP_TOTP);
-  else if (step === STEP_TOTP) renderBanner(STEP_SUBMIT);
+  else if (step === STEP_TOTP) renderBanner(STEP_REVIEW);
 }
 
 function onKey(e) {

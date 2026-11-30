@@ -33,7 +33,7 @@ PassDav is a Chromium browser extension that opens a KeePass-compatible `.kdbx` 
 | Capability | Details |
 | --- | --- |
 | **Own your data** | Store one standard KDBX file on WebDAV you control—no PassDav account or proprietary cloud. |
-| **Autofill in place** | Detect login and TOTP fields, choose among matching accounts, and fill modern React/Vue forms. |
+| **Fill on demand** | Detect login and TOTP fields, choose among matching accounts, and fill modern React/Vue forms. |
 | **Edit without leaving the browser** | Create, update, move, delete, restore, and inspect entry history. |
 | **Sync defensively** | Conditional WebDAV writes, encrypted backups, serialized mutations, and conservative three-way conflict handling. |
 | **Work locally** | Reuse an encrypted cache, unlock read-only while offline, and generate passwords without a network request. |
@@ -57,7 +57,7 @@ PassDav is a Chromium browser extension that opens a KeePass-compatible `.kdbx` 
 2. Open `chrome://extensions` in Chrome or another Chromium browser.
 3. Enable **Developer mode**.
 4. Choose **Load unpacked** and select the extracted directory containing `manifest.json`.
-5. Pin PassDav, open **Settings**, and configure the WebDAV URL, Vault path, and credentials.
+5. Pin PassDav, open **Settings → Cloud connection**, and configure the WebDAV URL, Vault path, and credentials.
 
 Developer-mode extensions do not update automatically. For each new release, replace the extracted files and click **Reload** on `chrome://extensions`. Automatic updates for ordinary Chrome users require Chrome Web Store distribution.
 
@@ -75,12 +75,12 @@ Then load the generated `dist/` directory as an unpacked extension.
 ## Getting started
 
 1. Put an existing KDBX database on any standards-compliant HTTPS WebDAV server.
-2. Enter its WebDAV URL, Vault path, username, and credential in PassDav Settings.
-3. If the database requires a local `.key` or `.keyx` file, select it once under **Security**.
+2. Enter its WebDAV URL, Vault path, username, and credential under **Cloud connection**.
+3. If the database requires a local `.key` or `.keyx` file, select it once under **Unlock and security**.
 4. Open the popup, enter the KDBX master password, and unlock.
 5. Visit a login page and click the PassDav icon inside a detected field, or choose an entry from the popup.
 
-You can also create a new password-only KDBX 4 database from the **Create database** tab. Add a local key file afterward under **Security** if you want two-factor database credentials.
+You can also create a new password-only KDBX 4 database from the **Create database** tab. Add a local key file afterward under **Unlock and security → Change database protection** if you want two-factor database credentials.
 
 ## Security model
 

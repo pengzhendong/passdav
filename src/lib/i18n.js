@@ -21,9 +21,9 @@ const EN = Object.freeze({
   attachmentData: 'attachment {index} data',
   offlineCacheProgress: 'WebDAV is unavailable. Using the local encrypted cache ({size}); this session is read-only…',
   passwordStrengthBits: '{strength}, {bits} bits',
-  localReadyTiming: 'Ready {ready} · Sync {sync} · Decrypt {decrypt}',
-  quickUnlockTiming: 'Quick {total}',
-  unlockTiming: 'Total {total} · Decrypt {decrypt} · Sync {sync}',
+  localReadyTiming: 'Ready {ready}',
+  unlockTiming: 'Total {total} · Decrypt {decrypt} · Vault GET {webdav}',
+  unlockKeyfileTiming: 'Key file GET {keyfile}',
   localReadySyncing: 'Ready {ready} · Syncing…',
   editTitle: 'PassDav — {title}',
   saveCredentialsPrompt: 'Save credentials for {host}?',
@@ -38,8 +38,36 @@ const ZH = Object.freeze({
   'PassDav — Clone entry': 'PassDav — 克隆条目',
   'PassDav settings': 'PassDav 设置',
   'PassDav settings sections': 'PassDav 设置标签',
-  'Configure the vault connection and unlock behavior.': '配置密码库连接、解锁与自动填充行为。',
+  'Configure the vault connection and unlock behavior.': '配置密码库连接和解锁方式。',
   'Settings': '设置',
+  'Cloud connection': '云端连接',
+  'Unlock and security': '解锁与安全',
+  'Save WebDAV credentials': 'WebDAV 凭据保存方式',
+  'Session credentials are cleared when Chrome exits or the extension reloads.': '退出 Chrome 或重新加载扩展时，会清除本次会话保存的 WebDAV 凭据。',
+  'Save connection': '保存连接',
+  'Checking the WebDAV connection and downloading the vault…': '正在检查 WebDAV 连接并下载密码库…',
+  'Connection saved. The encrypted vault is ready to unlock.': '连接已保存，密码库已准备好，可以解锁。',
+  'Connection saved. The vault will be downloaded again at unlock.': '连接已保存，解锁时会重新下载密码库。',
+  'Enter the WebDAV username and password to check the connection.': '请填写 WebDAV 用户名和密码以检查连接。',
+  'WebDAV rejected the username or password.': 'WebDAV 用户名或密码有误。',
+  'This WebDAV account cannot read the vault.': '当前 WebDAV 账号没有读取密码库的权限。',
+  'Could not download the vault. Check the WebDAV URL and network.': '无法下载密码库，请检查 WebDAV 地址和网络。',
+  'Vault file not found. Check the WebDAV URL and Vault path.': '找不到密码库文件，请检查 WebDAV 地址和密码库路径。',
+  'The server returned a file that is not a KeePass database. Check the Vault path.': '服务器返回的文件不是 KeePass 密码库，请检查密码库路径。',
+  'Save lock settings': '保存锁定设置',
+  'Existing unlock key file': '已有解锁密钥文件',
+  'On this device': '本机文件',
+  'On WebDAV': 'WebDAV 文件',
+  'Save path': '保存路径',
+  'Enter the path of a file already on WebDAV. If a local file is remembered, PassDav uses it first.': '填写已存放在 WebDAV 上的文件路径。已记住本机文件时，PassDav 优先使用本机文件。',
+  'Apply changes': '应用变更',
+  'PassDav saves the details under Cloud connection before creating the database. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).': 'PassDav 会先保存「云端连接」中的信息。仅在远端没有同名文件时创建。新密码库使用 KDBX 4 和 Argon2id（64 MB、3 轮、并行度 2）。',
+  'Save the connection and WebDAV key file changes before applying database protection.': '请先保存修改过的云端连接或 WebDAV 密钥文件路径，再应用保护变更。',
+  'Clear and save the WebDAV key file path before creating a database.': '创建密码库前，请清空 WebDAV 密钥文件路径并保存。',
+  'Clear and save the WebDAV key file path before adding a local key file.': '添加本机密钥文件前，请清空 WebDAV 密钥文件路径并保存。',
+  'The Vault connection changed. Reload settings before applying database protection.': '密码库的连接信息已变更。请重新打开设置，再应用保护变更。',
+  'Key file selected. Click Apply changes to add or replace it.': '已选择密钥文件。请点击「应用变更」来添加或更换它。',
+  'Key file generated and downloaded. Keep it safe, then apply protection changes to add it to the Vault.': '密钥文件已生成并下载。请妥善保存，再点击「应用变更」将其添加到密码库。',
   'Create database': '创建数据库',
   'Recycle bin': '回收站',
   'Backups': '备份',
@@ -62,15 +90,12 @@ const ZH = Object.freeze({
   'WebDAV password': 'WebDAV 密码',
   'Enter it when changing credentials; blank keeps the saved password.': '修改连接凭据时填写；留空会保留已保存的密码。',
   'Security': '安全',
-  'Unlock and autofill behavior': '解锁与自动填充行为',
   'Credential storage': '连接凭据存储',
   'Persist in this browser profile (default)': '保存在此浏览器配置中（默认）',
   'This browser session': '仅本次浏览器会话',
   'Idle lock timeout': '空闲自动锁定',
   '(seconds; minimum 60)': '（秒；最少 60）',
   'Persistent WebDAV credentials remain in this Chrome profile until cleared or the extension is removed. Session credentials disappear when Chrome fully exits or the extension reloads. The master password is never saved; Quick Unlock keeps only the Argon2 result until the idle timeout, explicit lock, extension reload, or browser restart.': '持久保存的 WebDAV 凭据会保留在当前 Chrome 配置中，直到主动清除或移除扩展。会话凭据会在 Chrome 完全退出或扩展重新加载后清除。主密码永不保存；快速解锁只在空闲超时、手动锁定、扩展重载或浏览器重启前保留 Argon2 派生结果。',
-  'Fill TOTP with login': '登录时同时填充 TOTP',
-  'Submit after filling': '填充后自动提交',
   'Change database password': '修改数据库密码',
   'Database protection': '数据库保护',
   'Master password and local key file': '主密码与本地密钥文件',
@@ -261,6 +286,9 @@ const ZH = Object.freeze({
   'KeePass key file': 'KeePass 密钥文件',
   '{name} · permission needed': '{name} · 需要授权',
   '{name} · remembered': '{name} · 已记住',
+  '{name} · unavailable': '{name} · 无法读取',
+  'Could not load the remembered key file': '无法加载已记住的密钥文件',
+  'Unable to clear the remembered key file': '无法清除已记住的密钥文件',
   'Click Unlock to grant access to the remembered key file': '点击解锁以授权读取已记住的密钥文件',
   'Permission to read the local key file was not granted': '未获得本地密钥文件的读取权限',
   'Unable to remember the local key file': '无法记住本地密钥文件',
@@ -269,25 +297,25 @@ const ZH = Object.freeze({
   'No local key file': '未选择本地密钥文件',
   'Using WebDAV key file': '使用 WebDAV 密钥文件',
   'Clear local key file': '清除本地密钥文件',
-  'The WebDAV key file configured in Settings will be used': '将使用设置中配置的 WebDAV 密钥文件',
-  'Choose once in Security settings': '前往安全设置选择一次',
-  'Select and remember a local key file in Security settings': '请在安全设置中选择并记住本地密钥文件',
+  'The WebDAV key file configured under Unlock and security will be used': '将使用「解锁与安全」中配置的 WebDAV 密钥文件',
+  'Choose a file under Unlock and security': '前往「解锁与安全」选择文件',
+  'Select and save a local key file under Unlock and security': '请在「解锁与安全」选择本机密钥文件',
   'Local unlock key file': '本地解锁密钥文件',
-  'Choose and remember…': '选择并记住…',
-  'Replace…': '更换…',
+  'Choose and save…': '选择并保存…',
+  'Replace and save…': '更换并保存…',
   'Not supported by this browser': '当前浏览器不支持',
   'This browser cannot remember a local key file handle.': '当前浏览器无法记住本地密钥文件句柄。',
-  'Local key file remembered. You can now unlock from the popup.': '已记住本地密钥文件，现在可以从插件弹窗正常解锁。',
+  'Key file saved for this browser.': '已在此浏览器保存密钥文件的访问权限。',
   'Remembered local key file cleared.': '已清除记住的本地密钥文件。',
-  "PassDav remembers only Chrome's permission to this file, not its contents or master password. Select it once here, then unlock normally from the popup.": 'PassDav 只记住 Chrome 授予的文件访问权限，不保存文件内容或主密码。在这里选择一次，以后即可从插件弹窗正常解锁。',
+  'Choosing a file immediately saves access to it in this browser for future unlocks.': '选择文件后会立即在此浏览器保存访问权限，供以后解锁使用。',
   'Local key file is empty': '本地密钥文件为空',
   'Local key file exceeds the 10 MB limit': '本地密钥文件超过 10 MB 限制',
   'Local key file could not be read': '无法读取本地密钥文件',
   'Open Settings and save the WebDAV Base URL and Vault path first.': '请先打开设置并保存 WebDAV 地址和密码库路径。',
-  'Open Settings and save again to grant access only to your WebDAV server.': '请打开设置并重新保存，以授权访问你的 WebDAV 服务器。',
-  'Open Settings, enter the WebDAV user and password, then click Save all settings.': '请打开设置，填写 WebDAV 用户名和密码，然后保存全部设置。',
+  'Grant PassDav access to the WebDAV server in Chrome extension settings.': '请在 Chrome 扩展设置中授权 PassDav 访问你的 WebDAV 服务器。',
+  'Open Cloud connection, enter the WebDAV user and password, then click Save connection.': '请打开「云端连接」，填写 WebDAV 用户名和密码，再点击「保存连接」。',
   'Unable to connect to PassDav service worker.': '无法连接 PassDav 后台服务。',
-  'Set the WebDAV server and Vault path first.': '请先设置 WebDAV 服务器和密码库路径。',
+  'Save the WebDAV URL and Vault path under Cloud connection.': '请在「云端连接」填写 WebDAV 地址和密码库路径，然后点击「保存连接」。',
   'Grant PassDav access to your WebDAV server again.': '请重新授权 PassDav 访问你的 WebDAV 服务器。',
   'Save your WebDAV username and password first.': '请先保存 WebDAV 用户名和密码。',
   'Quick unlock expired; enter the master password.': '快速解锁已过期，请输入主密码。',
@@ -309,6 +337,8 @@ const ZH = Object.freeze({
 
   'Loading…': '正在加载…',
   'Unable to load settings.': '无法加载设置。',
+  'PassDav was updated while an older background process was still running. Reload PassDav on chrome://extensions, then unlock the Vault again.': 'PassDav 已更新，旧版后台仍在运行。请在 chrome://extensions 重新加载 PassDav，然后再解锁。',
+  'No settings were received.': '没有收到要保存的设置。',
   'Unable to save language.': '无法保存语言设置。',
   'Unlock PassDav to view the recycle bin.': '请先解锁 PassDav，再查看回收站。',
   'Enter the WebDAV Base URL.': '请输入 WebDAV 地址。',
@@ -328,7 +358,7 @@ const ZH = Object.freeze({
   'The two new master passwords do not match.': '两次输入的新主密码不一致。',
   'Choose a different master password.': '请选择不同的主密码。',
   'Clear the WebDAV key file path under Settings before adding a local key file.': '添加本地密钥文件前，请先在“设置”中清空 WebDAV 密钥文件路径。',
-  'I have safely stored the downloaded key file. Add or replace the Vault key file now? The database will no longer open without it.': '我已妥善保存下载的密钥文件。现在添加或替换密码库密钥文件吗？之后没有该文件将无法打开数据库。',
+  'I have a backup of the new key file. Add or replace the Vault key file now? The database will no longer open without it.': '我已备份新的密钥文件。现在添加或替换密码库密钥文件吗？之后没有该文件将无法打开数据库。',
   'Verifying, backing up, and re-encrypting the database…': '正在验证、备份并重新加密数据库…',
   'Master password change failed.': '主密码修改失败。',
   'Database credential change failed.': '数据库凭据修改失败。',
@@ -487,7 +517,7 @@ const ZH = Object.freeze({
   'Click the USERNAME field': '点击用户名字段',
   'Click the PASSWORD field': '点击密码字段',
   'Click the TOTP field (or skip)': '点击 TOTP 字段（或跳过）',
-  'Click the SUBMIT button (or skip)': '点击提交按钮（或跳过）',
+  'Save the selected fields': '保存所选字段',
   'Skip': '跳过',
   'Reset': '重置',
   'Save': '保存',
@@ -510,9 +540,9 @@ const ZH = Object.freeze({
   attachmentData: '附件 {index} 数据',
   offlineCacheProgress: 'WebDAV 暂不可用，正在使用本地加密缓存（{size}）；本次会话只读…',
   passwordStrengthBits: '{strength}，{bits} 位',
-  localReadyTiming: '就绪 {ready} · 同步 {sync} · 解密 {decrypt}',
-  quickUnlockTiming: '快速解锁 {total}',
-  unlockTiming: '总计 {total} · 解密 {decrypt} · 同步 {sync}',
+  localReadyTiming: '就绪 {ready}',
+  unlockTiming: '总计 {total} · 解密 {decrypt} · 云端库 {webdav}',
+  unlockKeyfileTiming: '云端密钥 {keyfile}',
   localReadySyncing: '就绪 {ready} · 正在同步…',
   editTitle: 'PassDav — {title}',
   saveCredentialsPrompt: '保存 {host} 的登录凭据？',
@@ -549,24 +579,37 @@ export function tr(key, variables = {}) {
 }
 
 export function localizeStaticDocument(root = document) {
+  createStaticDocumentLocalizer(root)();
+}
+
+export function createStaticDocumentLocalizer(root = document) {
   const documentNode = root.ownerDocument || root;
-  documentNode.documentElement.lang = activeLanguage;
-  documentNode.title = tr(documentNode.title);
+  const title = documentNode.title;
   const walker = documentNode.createTreeWalker(root.body || root, NodeFilter.SHOW_TEXT);
-  const nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
-  for (const node of nodes) {
+  const text = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.parentElement?.closest('script, style')) continue;
-    const value = node.nodeValue;
-    const trimmed = value.trim();
-    if (!trimmed) continue;
-    const translated = tr(trimmed);
-    if (translated !== trimmed) node.nodeValue = value.replace(trimmed, translated);
+    const source = node.nodeValue;
+    if (source.trim()) text.push({ node, source });
   }
+  const attributes = [];
   for (const element of (root.querySelectorAll?.('[title], [aria-label], [placeholder]') || [])) {
     for (const attribute of ['title', 'aria-label', 'placeholder']) {
       if (!element.hasAttribute(attribute)) continue;
-      element.setAttribute(attribute, tr(element.getAttribute(attribute)));
+      attributes.push({ element, attribute, source: element.getAttribute(attribute) });
     }
   }
+
+  return () => {
+    documentNode.documentElement.lang = activeLanguage;
+    documentNode.title = tr(title);
+    for (const { node, source } of text) {
+      if (!root.contains(node)) continue;
+      const key = source.trim();
+      node.nodeValue = source.replace(key, tr(key));
+    }
+    for (const { element, attribute, source } of attributes) {
+      if (root.contains(element)) element.setAttribute(attribute, tr(source));
+    }
+  };
 }

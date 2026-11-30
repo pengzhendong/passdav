@@ -79,7 +79,6 @@ export function normalizeCustomFields(value) {
     usernameSelector: selector(value.usernameSelector),
     passwordSelector: selector(value.passwordSelector),
     totpSelector: selector(value.totpSelector),
-    submitSelector: selector(value.submitSelector),
     stringFieldSelectors: stringFields.map(selector).filter(Boolean),
   };
 }
