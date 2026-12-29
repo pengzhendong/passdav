@@ -4,7 +4,8 @@ import {
   Badge,
   Box,
   Button,
-  Container,
+  Switch,
+  Tabs,
   Divider,
   Group,
   Loader,
@@ -49,9 +50,9 @@ const TABS = [
   { value: 'settings', label: 'Cloud connection' },
   { value: 'security', label: 'Unlock and security' },
   { value: 'create', label: 'Create database' },
-  { value: 'recycle', label: 'Recycle bin' },
-  { value: 'backups', label: 'Backups' },
   { value: 'health', label: 'Health' },
+  { value: 'backups', label: 'Backups' },
+  { value: 'recycle', label: 'Recycle bin' },
 ];
 const ALIGNED_FIELD_STYLES = {
   root: { alignSelf: 'stretch', display: 'flex', flexDirection: 'column' },
@@ -143,6 +144,12 @@ function TabIcon({ name }) {
     strokeLinejoin: 'round',
     'aria-hidden': true,
   };
+  if (name === 'sync') {
+    return <svg {...common}><path d="M21 10a9 9 0 0 0-15-5L3 8m0-5v5h5M3 14a9 9 0 0 0 15 5l3-3m0 5v-5h-5" /></svg>;
+  }
+  if (name === 'language') {
+    return <svg {...common}><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></svg>;
+  }
   if (name === 'settings') {
     return (
       <svg {...common}>
@@ -190,17 +197,18 @@ function TabIcon({ name }) {
   );
 }
 
-function SettingsCard({ title, description, footer, children, className = '' }) {
+function Workspace({ title, description, action, children, footer }) {
   return (
-    <section className={`settings-card${className ? ` ${className}` : ''}`}>
-      <div className="settings-card-header">
-        <div className="settings-card-heading">
-          <Title order={3} fz={15} fw={650} lh={1.3}>{title}</Title>
-          {description && <Text size="xs" c="dimmed" mt={2} lh={1.45}>{description}</Text>}
+    <section className="workspace">
+      <header className="workspace-heading">
+        <div>
+          <Title order={1} fz={22}>{title}</Title>
+          {description && <Text size="sm" c="dimmed" mt={5}>{description}</Text>}
         </div>
-      </div>
-      <div className="settings-card-body">{children}</div>
-      {footer && <div className="settings-card-footer">{footer}</div>}
+        {action}
+      </header>
+      {children}
+      {footer && <div className="actions">{footer}</div>}
     </section>
   );
 }
@@ -208,7 +216,7 @@ function SettingsCard({ title, description, footer, children, className = '' }) 
 function SettingsEmptyState({ icon, title, description }) {
   return (
     <div className="settings-empty-state">
-      <ThemeIcon variant="light" color="gray" size={44} radius="xl">
+      <ThemeIcon variant="light" color="passdav" size={48} radius="xl">
         <TabIcon name={icon} />
       </ThemeIcon>
       <Text fw={600} size="sm">{title}</Text>
@@ -229,6 +237,7 @@ export default function OptionsApp() {
   const [language, setLanguageState] = useState(DEFAULT_LANGUAGE);
   const [languageBusy, setLanguageBusy] = useState(false);
   const [activeTab, setActiveTab] = useState(readInitialTab);
+  const [securityView, setSecurityView] = useState('unlock');
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState({});
   const [connectionSyncStatus, setConnectionSyncStatus] = useState(null);
@@ -437,7 +446,7 @@ export default function OptionsApp() {
   function selectTab(value, focusTab = false) {
     setActiveTab(value);
     window.history.replaceState(null, '', `#${value}`);
-    if (value === 'recycle') void refreshRecycleBin();
+    if (value === 'recycle' && activeTab === value) void refreshRecycleBin();
     if (focusTab) {
       requestAnimationFrame(() => tabRefs.current[value]?.focus());
     }
@@ -655,12 +664,12 @@ export default function OptionsApp() {
 
   function connectionSyncNote(status) {
     if (!status) return tr('Unable to read Chrome Sync status.');
+    if (status.error) return tr('Chrome Sync failed: {error}', { error: status.error });
     if (!status.enabled) {
       if (!status.configured) return tr('Save a WebDAV connection first.');
       if (status.hasProfile) return tr('Chrome Sync is off. A synced copy is still available.');
       return tr('Sync is off.');
     }
-    if (status.error) return tr('Chrome Sync failed: {error}', { error: status.error });
     if (status.updatedAt) {
       return tr('Last synced {time}.', { time: formatDateTime(status.updatedAt) });
     }
@@ -894,9 +903,10 @@ export default function OptionsApp() {
       ? 'Database protection updated. The old encrypted Vault is in Backups. The selected key file is remembered for future unlocks.'
       : credentialChange.keyFileBase64
         ? credentialChange.newPassword
-          ? 'Master password and key file updated. The old encrypted Vault is in Backups. Select the new key file above, then unlock with both new credentials.'
-          : 'Key file added. The old encrypted Vault is in Backups. Select the new key file above, then unlock with your master password.'
+          ? 'Master password and key file updated. The old encrypted Vault is in Backups. Select the new key file in Unlock settings, then unlock with both new credentials.'
+          : 'Key file added. The old encrypted Vault is in Backups. Select the new key file in Unlock settings, then unlock with your master password.'
         : 'Master password changed. The old encrypted Vault is in Backups. Unlock PassDav again with the new password.';
+    if (credentialChange.keyFileBase64 && !rememberedNewKeyFile) setSecurityView('unlock');
     show(success, 'success', 9000);
     await refreshConnectionSyncStatus();
     await refreshBackups();
@@ -1025,10 +1035,10 @@ export default function OptionsApp() {
       return <SettingsEmptyState icon="recycle" title={tr('Recycle bin is empty.')} />;
     }
     return (
-      <Stack gap="xs">
+      <Stack gap={0}>
         {recycle.entries.map((entry) => (
-          <Paper key={entry.id} withBorder radius="md" p="sm" className="data-row">
-            <Group justify="space-between" wrap="nowrap" gap="md">
+          <Paper key={entry.id} className="data-row">
+            <Group justify="space-between" gap="xs">
               <Box style={{ minWidth: 0 }}>
                 <Text fw={600} size="sm">{entry.title || tr('untitled')}</Text>
                 <Text size="xs" c="dimmed" mt={2}>
@@ -1038,7 +1048,7 @@ export default function OptionsApp() {
               <Button
                 size="xs"
                 variant="light"
-                color="green"
+                color="passdav"
                 disabled={busy.recycle}
                 onClick={() => void restoreRecycledEntry(entry.id)}
               >
@@ -1062,23 +1072,23 @@ export default function OptionsApp() {
       );
     }
     return (
-      <Stack gap="xs">
+      <Stack gap={0}>
         {backups.map((backup) => (
-          <Paper key={backup.id} withBorder radius="md" p="sm" className="data-row">
-            <Group justify="space-between" wrap="nowrap" gap="md">
+          <Paper key={backup.id} className="data-row">
+            <Group justify="space-between" gap="xs">
               <Box style={{ minWidth: 0 }}>
                 <Text fw={600} size="sm">{new Date(backup.savedAt).toLocaleString(getLanguage())}</Text>
                 <Text size="xs" c="dimmed" mt={2}>
                   {`${formatBytes(backup.size)} · ${backupReason(backup.reason)}`}
                 </Text>
               </Box>
-              <Group gap={4} wrap="nowrap">
+              <Group gap={4}>
                 {[['download', 'Download'], ['restore', 'Restore'], ['delete', 'Delete']].map(([action, label]) => (
                   <Button
                     key={action}
                     size="xs"
                     variant={action === 'restore' ? 'light' : 'subtle'}
-                    color={action === 'restore' ? 'green' : action === 'delete' ? 'red' : 'gray'}
+                    color={action === 'restore' ? 'passdav' : action === 'delete' ? 'red' : 'gray'}
                     disabled={busy.backup}
                     onClick={() => void handleBackupAction(action, backup)}
                   >
@@ -1112,14 +1122,14 @@ export default function OptionsApp() {
     ];
     return (
       <Stack gap="md">
-        <SimpleGrid id="health-summary" cols={{ base: 2, sm: 5 }} spacing="sm">
+        <SimpleGrid id="health-summary" cols={{ base: 2, xs: 5 }} spacing="sm">
           {metrics.map(([label, value]) => (
-            <Paper key={label} withBorder radius="md" p="sm" className="health-metric">
+            <Paper key={label} className="health-metric">
               <Text
                 fw={700}
                 fz={22}
                 lh={1.1}
-                c={label === 'Scanned' ? undefined : value > 0 ? 'orange' : 'dimmed'}
+                c={label === 'Scanned' ? undefined : value > 0 ? 'orange.9' : 'dimmed'}
               >
                 {String(value || 0)}
               </Text>
@@ -1127,21 +1137,21 @@ export default function OptionsApp() {
             </Paper>
           ))}
         </SimpleGrid>
-        <Stack id="health-issues" gap="xs">
+        <Stack id="health-issues" gap={0}>
           {!healthReport.issues?.length ? (
             <Alert color="green" variant="light" radius="md">
               {tr('No offline health issues found.')}
             </Alert>
           ) : healthReport.issues.map((item) => (
-            <Paper key={`${item.id || item.title}-${item.group || ''}`} withBorder radius="md" p="sm" className="data-row">
-              <Group justify="space-between" wrap="nowrap" gap="md">
+            <Paper key={`${item.id || item.title}-${item.group || ''}`} className="data-row">
+              <Group justify="space-between" gap="xs">
                 <Box style={{ minWidth: 0 }}>
                   <Text fw={600} size="sm">{item.title || tr('untitled')}</Text>
                   <Text size="xs" c="dimmed" mt={2}>
                     {[item.username, item.group, ...(item.reasons || []).map((reason) => tr(reason))].filter(Boolean).join(' · ')}
                   </Text>
                 </Box>
-                <Group gap={4} wrap="nowrap">
+                <Group gap={4}>
                   {(item.kinds || []).map((kind) => (
                     <Badge key={kind} size="xs" variant="light" color="orange">
                       {tr(kind)}
@@ -1172,279 +1182,241 @@ export default function OptionsApp() {
         : tr('Not selected');
   const generatedStatus = generatedKeyFile
     ? tr('Ready to add: {name}', { name: generatedKeyFile.name })
-    : tr('Add or replace');
+    : tr('Not selected');
   const logoUrl = typeof chrome !== 'undefined' && chrome.runtime?.getURL
     ? chrome.runtime.getURL('icons/128.png')
     : '/icons/128.png';
 
-  return (
-    <Box component="main" className="options-page">
-      <Container size={1060} px={24} py={32} className="options-container">
-        <div className="settings-shell">
-          <Paper component="aside" withBorder radius="xl" shadow="sm" className="settings-sidebar">
-            <div className="sidebar-brand">
-              <img src={logoUrl} alt="" aria-hidden="true" className="sidebar-logo" />
-              <Box>
-                <Title order={2} fz={22} fw={700}>PassDav</Title>
-                <Text size="xs" c="dimmed">{tr('Settings')}</Text>
-              </Box>
-            </div>
-            <nav
-              className="settings-nav"
-              role="tablist"
-              aria-orientation="vertical"
-              aria-label={tr('PassDav settings sections')}
-            >
-              {TABS.map((tab) => (
-                <button
-                  key={tab.value}
-                  ref={(element) => { tabRefs.current[tab.value] = element; }}
-                  id={`tab-${tab.value}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab.value}
-                  aria-controls={`panel-${tab.value}`}
-                  tabIndex={activeTab === tab.value ? 0 : -1}
-                  className={`settings-nav-item${activeTab === tab.value ? ' is-active' : ''}`}
-                  onClick={() => selectTab(tab.value)}
-                  onKeyDown={(event) => handleTabKeyDown(event, tab.value)}
-                >
-                  <span className="settings-nav-icon"><TabIcon name={tab.value} /></span>
-                  <span>{tr(tab.label)}</span>
-                </button>
-              ))}
-            </nav>
-            <div className="sidebar-footer">
-              <Text size="xs" c="dimmed" fw={600}>{tr('Language')}</Text>
-              <NativeSelect
-                id="language"
-                aria-label={tr('Language')}
-                title={tr('Language')}
-                data={[
-                  { value: 'zh-CN', label: '中文' },
-                  { value: 'en', label: 'English' },
-                ]}
-                value={language}
-                onChange={changeLanguage}
-                disabled={languageBusy || !configLoaded}
-                size="xs"
-                className="language-select"
-              />
-            </div>
-          </Paper>
+  function renderConnectionFields(prefix = '') {
+    return (
+      <Stack gap="md">
+        <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="md">
+          <TextInput
+            id={prefix + 'url'}
+            label={tr('WebDAV URL')}
+            placeholder="https://dav.example.com"
+            type="url"
+            value={form.url}
+            onChange={(event) => updateForm('url', event.currentTarget.value)}
+            disabled={!configLoaded}
+            size="sm"
+            autoComplete="off"
+            styles={ALIGNED_FIELD_STYLES}
+          />
+          <TextInput
+            id={prefix + 'kdbxPath'}
+            label={tr('Vault path')}
+            placeholder="passwords/vault.kdbx"
+            value={form.kdbxPath}
+            onChange={(event) => updateForm('kdbxPath', event.currentTarget.value)}
+            disabled={!configLoaded}
+            size="sm"
+            autoComplete="off"
+            styles={ALIGNED_FIELD_STYLES}
+          />
+          <TextInput
+            id={prefix + 'wd-user'}
+            label={tr('WebDAV user')}
+            value={form.webdavUser}
+            onChange={(event) => updateForm('webdavUser', event.currentTarget.value)}
+            disabled={!configLoaded}
+            size="sm"
+            autoComplete="off"
+            styles={ALIGNED_FIELD_STYLES}
+          />
+          <PasswordInput
+            id={prefix + 'wd-pass'}
+            label={tr('WebDAV password')}
+            placeholder={savedSettings.webdavUser ? tr('Leave blank to keep the saved password') : undefined}
+            value={wdPass}
+            onChange={(event) => setWdPass(event.currentTarget.value)}
+            disabled={!configLoaded}
+            size="sm"
+            autoComplete="off"
+            visibilityToggleButtonProps={{ 'aria-label': tr('Show password') }}
+            styles={ALIGNED_FIELD_STYLES}
+          />
+        </SimpleGrid>
 
-          <div className="settings-content">
-            <Paper withBorder radius="xl" shadow="sm" className="settings-panel">
-        <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden={activeTab !== 'settings'}>
-          <form
-            id="connection-form"
-            className="settings-stack"
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault();
-              void saveSettings('connection');
-            }}
-          >
-            <SettingsCard
-              title={tr('WebDAV connection')}
-              footer={(
-                <Button
-                  id="save-config"
-                  type="submit"
-                  size="sm"
-                  disabled={busy.connection || !configLoaded}
-                >
-                  {tr('Save connection')}
-                </Button>
-              )}
-            >
-              <Stack gap="md">
-                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-                  <TextInput
-                    id="url"
-                    label={tr('WebDAV URL')}
-                    description={tr('Example: https://dav.example.com')}
-                    placeholder="https://dav.example.com"
-                    type="url"
-                    value={form.url}
-                    onChange={(event) => updateForm('url', event.currentTarget.value)}
-                    disabled={!configLoaded}
-                    size="sm"
-                    autoComplete="off"
-                    styles={ALIGNED_FIELD_STYLES}
-                  />
-                  <TextInput
-                    id="kdbxPath"
-                    label={tr('Vault path')}
-                    description={tr('Example: passwords/vault.kdbx')}
-                    placeholder="vault.kdbx"
-                    value={form.kdbxPath}
-                    onChange={(event) => updateForm('kdbxPath', event.currentTarget.value)}
-                    disabled={!configLoaded}
-                    size="sm"
-                    autoComplete="off"
-                    styles={ALIGNED_FIELD_STYLES}
-                  />
-                  <TextInput
-                    id="wd-user"
-                    label={tr('WebDAV user')}
-                    value={form.webdavUser}
-                    onChange={(event) => updateForm('webdavUser', event.currentTarget.value)}
-                    disabled={!configLoaded}
-                    size="sm"
-                    autoComplete="off"
-                    styles={ALIGNED_FIELD_STYLES}
-                  />
-                  <PasswordInput
-                    id="wd-pass"
-                    label={tr('WebDAV password')}
-                    description={tr('Enter it when changing credentials; blank keeps the saved password.')}
-                    value={wdPass}
-                    onChange={(event) => setWdPass(event.currentTarget.value)}
-                    disabled={!configLoaded}
-                    size="sm"
-                    autoComplete="off"
-                    visibilityToggleButtonProps={{ 'aria-label': tr('Show password') }}
-                    styles={ALIGNED_FIELD_STYLES}
-                  />
-                </SimpleGrid>
-
-                <div>
-                  <NativeSelect
-                    id="credentialStorage"
-                    label={tr('Save WebDAV credentials')}
-                    data={[
-                      { value: 'local', label: tr('Persist (encrypted after unlock)') },
-                      { value: 'session', label: tr('This browser session') },
-                    ]}
-                    value={form.credentialStorage}
-                    onChange={(event) => updateForm('credentialStorage', event.currentTarget.value)}
-                    disabled={!configLoaded}
-                    size="sm"
-                    w="100%"
-                  />
-                  <Text size="xs" c="dimmed" mt={6}>
-                    {tr('Persistent credentials are encrypted with the Vault master password after the first successful unlock. Session credentials are cleared when Chrome exits or the extension reloads.')}
-                  </Text>
-                </div>
-              </Stack>
-            </SettingsCard>
-
-            <section className={`settings-card sync-card${showSyncStatus ? '' : ' sync-card-compact'}`}>
-              <div className="settings-card-header sync-card-header">
-                <div className="settings-card-heading">
-                  <div className="sync-card-title-row">
-                    <Group gap="xs" align="center">
-                      <Title order={3} fz={15} fw={650} lh={1.3}>{tr('Chrome Sync')}</Title>
-                      <Badge
-                        id="connection-sync-badge"
-                        size="xs"
-                        variant="light"
-                        color={syncEnabled ? 'green' : 'gray'}
-                      >
-                        {tr(syncEnabled ? 'On' : 'Off')}
-                      </Badge>
-                    </Group>
-                    {syncEnabled ? (
-                      <Button
-                        id="disable-connection-sync"
-                        type="button"
-                        variant="default"
-                        size="xs"
-                        ml="auto"
-                        disabled={busy.sync}
-                        onClick={() => void disableConnectionSync()}
-                      >
-                        {tr('Turn off')}
-                      </Button>
-                    ) : (
-                      <Button
-                        id="enable-connection-sync"
-                        type="button"
-                        size="xs"
-                        ml="auto"
-                        disabled={busy.sync || !configLoaded || !connectionSyncStatus?.configured}
-                        onClick={() => void enableConnectionSync()}
-                      >
-                        {tr('Enable Chrome Sync')}
-                      </Button>
-                    )}
-                  </div>
-                  <Text size="xs" c="dimmed" mt={4}>
-                    {tr('Syncs your WebDAV connection details through Chrome Sync. The profile is encrypted locally with your Vault master password; the master password and local key file never leave this device.')}
-                  </Text>
-                </div>
-              </div>
-              {showSyncStatus && (
-                <div className="settings-card-body sync-card-body">
-                  <Text
-                    id="connection-sync-status"
-                    size="xs"
-                    c={connectionSyncStatus?.error ? 'orange' : 'dimmed'}
-                    className="sync-status"
-                  >
-                    {syncStatusNote}
-                  </Text>
-                </div>
-              )}
-            </section>
-          </form>
+        <div>
+          <NativeSelect
+            id={prefix + 'credentialStorage'}
+            label={tr('Save WebDAV credentials')}
+            data={[
+              { value: 'local', label: tr('Persist (encrypted after unlock)') },
+              { value: 'session', label: tr('This browser session') },
+            ]}
+            value={form.credentialStorage}
+            onChange={(event) => updateForm('credentialStorage', event.currentTarget.value)}
+            disabled={!configLoaded}
+            size="sm"
+            w="100%"
+          />
+          <Text size="xs" c="dimmed" mt={6}>
+            {form.credentialStorage === 'session'
+              ? tr('Session credentials are cleared when Chrome exits or the extension reloads.')
+              : tr('PassDav encrypts saved credentials with your master password after the first unlock.')}
+          </Text>
         </div>
+      </Stack>
+    );
+  }
 
-        <div id="panel-security" role="tabpanel" aria-labelledby="tab-security" hidden={activeTab !== 'security'}>
-          <div className="settings-stack">
-            <SettingsCard
-              title={tr('Auto lock')}
+  return (
+    <div className="options-page">
+      <header className="masthead">
+        <div className="page-width">
+          <img src={logoUrl} alt="" width="34" height="34" />
+          <strong>PassDav</strong>
+          <span>{tr('Settings')}</span>
+          <NativeSelect
+            id="language"
+            aria-label={tr('Language')}
+            title={tr('Language')}
+            data={[
+              { value: 'zh-CN', label: '中文' },
+              { value: 'en', label: 'English' },
+            ]}
+            value={language}
+            onChange={changeLanguage}
+            disabled={languageBusy || !configLoaded}
+            size="xs"
+            leftSection={<TabIcon name="language" />}
+            className="language-select"
+          />
+        </div>
+      </header>
+      <div className="page-width layout">
+        <nav
+          className="settings-nav"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={tr('PassDav settings sections')}
+        >
+          {TABS.map((tab) => (
+            <React.Fragment key={tab.value}>
+              {tab.value === 'settings' && <span aria-hidden="true">{tr('Vault setup')}</span>}
+              {tab.value === 'health' && <span aria-hidden="true">{tr('Vault tools')}</span>}
+              <button
+                ref={(element) => { tabRefs.current[tab.value] = element; }}
+                id={`tab-${tab.value}`}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.value}
+                aria-controls={`panel-${tab.value}`}
+                tabIndex={activeTab === tab.value ? 0 : -1}
+                className="settings-nav-item"
+                onClick={() => selectTab(tab.value)}
+                onKeyDown={(event) => handleTabKeyDown(event, tab.value)}
+              >
+                <span className="settings-nav-icon"><TabIcon name={tab.value} /></span>
+                <span>{tr(tab.label)}</span>
+              </button>
+            </React.Fragment>
+          ))}
+        </nav>
+        <main>
+          <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden={activeTab !== 'settings'}>
+            <form
+              id="connection-form"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveSettings('connection');
+              }}
             >
-              <Group align="flex-end" gap="sm" wrap="wrap">
-                <NumberInput
-                  id="idleTimeoutSec"
-                  label={tr('Idle lock timeout')}
-                  description={tr('Minimum 60 seconds')}
-                  value={form.idleTimeoutSec}
-                  onChange={(value) => setForm((current) => ({ ...current, idleTimeoutSec: value }))}
-                  min={60}
-                  step={60}
-                  hideControls
-                  disabled={!configLoaded}
-                  size="sm"
-                  w={240}
-                />
-                <Button
-                  id="save-security"
-                  type="button"
-                  size="sm"
-                  aria-label={tr('Save lock settings')}
-                  disabled={busy.unlock || !configLoaded}
-                  onClick={() => void saveSettings('unlock')}
-                >
-                  {tr('Save auto lock')}
-                </Button>
-              </Group>
-            </SettingsCard>
+              <Workspace
+                title={tr('WebDAV connection')}
+                description={tr('Saving checks your credentials and downloads the encrypted vault.')}
+                footer={(
+                  <Button id="save-config" type="submit" loading={busy.connection} disabled={!configLoaded}>
+                    {tr('Save connection')}
+                  </Button>
+                )}
+              >
+                {renderConnectionFields()}
+              </Workspace>
+            </form>
+            <section className="sync-row">
+              <TabIcon name="sync" />
+              <div>
+                <Group gap={8}>
+                  <Title order={2} fz={15}>{tr('Chrome Sync')}</Title>
+                  <Badge id="connection-sync-badge" size="sm" variant="light" color={syncEnabled ? 'passdav' : 'gray'}>
+                    {tr(syncEnabled ? 'On' : 'Off')}
+                  </Badge>
+                </Group>
+                <Text id="connection-sync-status" role="status" size="xs" c={connectionSyncStatus?.error ? 'red.8' : 'dimmed'} mt={4}>
+                  {showSyncStatus ? syncStatusNote : tr('Sync encrypted connection settings across your devices.')}
+                </Text>
+                <details className="settings-details">
+                  <summary>{tr('What gets synced?')}</summary>
+                  <Text size="xs" c="dimmed" mt={6}>
+                    {tr('Syncs the WebDAV URL, Vault path, username, password, and remote key-file path through Chrome Sync. The profile is encrypted locally with your Vault master password before upload; the master password and local key file never leave this device.')}
+                  </Text>
+                </details>
+              </div>
+              <Switch
+                id={syncEnabled ? 'disable-connection-sync' : 'enable-connection-sync'}
+                aria-label={tr(syncEnabled ? 'Turn off Chrome Sync' : 'Enable Chrome Sync')}
+                aria-describedby="connection-sync-status"
+                checked={syncEnabled}
+                size="md"
+                disabled={busy.sync || !configLoaded || (!syncEnabled && !connectionSyncStatus?.configured)}
+                onChange={() => void (syncEnabled ? disableConnectionSync() : enableConnectionSync())}
+              />
+            </section>
+          </div>
 
-            <SettingsCard
-              title={tr('Unlock key file')}
-            >
-              <Stack gap="lg">
-                <Box className="security-option">
-                  <Group justify="space-between" align="flex-start" gap="sm" wrap="wrap">
-                    <Box style={{ minWidth: 0 }}>
-                      <Group gap={8} align="center">
-                        <Text fw={600} size="sm">{tr('On this device')}</Text>
-                        <Badge size="xs" variant="light" color="green">{tr('Preferred')}</Badge>
-                      </Group>
-                      <Text
-                        id="unlock-keyfile-status"
-                        size="xs"
-                        c="dimmed"
-                        mt={4}
-                        title={rememberedKeyFile?.name || tr('No local key file')}
-                        style={{ minWidth: 0 }}
+          <div id="panel-security" role="tabpanel" aria-labelledby="tab-security" hidden={activeTab !== 'security'}>
+            <Workspace title={tr('Unlock and security')}>
+              <Tabs value={securityView} onChange={setSecurityView}>
+                <Tabs.List>
+                  <Tabs.Tab value="unlock">{tr('Unlock settings')}</Tabs.Tab>
+                  <Tabs.Tab value="protection">
+                    {tr('Change password or key file')}
+                    {hasPendingVaultChange && <span className="pending" aria-label={tr('Unsaved changes')} />}
+                  </Tabs.Tab>
+                </Tabs.List>
+                <Tabs.Panel value="unlock">
+                  <div className="preference">
+                    <div>
+                      <label htmlFor="idleTimeoutSec">{tr('Idle lock timeout')}</label>
+                      <Text size="xs" c="dimmed">{tr('Minimum 60 seconds')}</Text>
+                    </div>
+                    <div className="controls">
+                      <NumberInput
+                        id="idleTimeoutSec"
+                        value={form.idleTimeoutSec}
+                        onChange={(value) => updateForm('idleTimeoutSec', value)}
+                        min={60}
+                        step={60}
+                        allowDecimal={false}
+                        rightSection={<Text size="xs" c="dimmed">{tr('seconds')}</Text>}
+                        rightSectionWidth={68}
+                        hideControls
+                        disabled={!configLoaded}
+                        w={155}
+                      />
+                      <Button
+                        id="save-security"
+                        aria-label={tr('Save lock settings')}
+                        variant="default"
+                        disabled={busy.unlock || !configLoaded}
+                        onClick={() => void saveSettings('unlock')}
                       >
-                        {rememberedStatus}
+                        {tr('Save')}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="preference">
+                    <div>
+                      <Text fw={600} size="sm">{tr('Local key file')}</Text>
+                      <Text id="unlock-keyfile-status" role="status" size="xs" c="dimmed">{rememberedStatus}</Text>
+                      <Text id="unlock-keyfile-hint" size="xs" c="dimmed">
+                        {tr('PassDav remembers access in this browser and tries this file first.')}
                       </Text>
-                    </Box>
+                    </div>
                     <Group gap={6} wrap="nowrap">
                       {rememberedKeyFile && (
                         <Button
@@ -1462,7 +1434,6 @@ export default function OptionsApp() {
                         id="choose-unlock-keyfile"
                         ref={chooseUnlockKeyFileRef}
                         type="button"
-                        size="xs"
                         variant="default"
                         disabled={!supportsFileHandles || busy['remembered-keyfile']}
                         aria-describedby="unlock-keyfile-hint"
@@ -1471,300 +1442,287 @@ export default function OptionsApp() {
                         {tr(rememberedKeyFile ? 'Replace and save…' : 'Choose and save…')}
                       </Button>
                     </Group>
-                  </Group>
-                  <Text id="unlock-keyfile-hint" size="xs" c="dimmed" mt={8}>
-                    {tr('Choosing a file immediately saves access to it in this browser for future unlocks.')}
-                  </Text>
-                </Box>
+                  </div>
+                  <div className="preference">
+                    <div>
+                      <label htmlFor="keyfilePath">{tr('Key file path on WebDAV')}</label>
+                      <Text size="xs" c="dimmed">{tr('Optional. Clear the path and save to stop using this file.')}</Text>
+                    </div>
+                    <div className="controls">
+                      <TextInput
+                        id="keyfilePath"
+                        placeholder="passwords/vault.keyx"
+                        value={form.keyfilePath}
+                        onChange={(event) => updateForm('keyfilePath', event.currentTarget.value)}
+                        disabled={!configLoaded}
+                      />
+                      <Button
+                        id="save-keyfile"
+                        variant="default"
+                        disabled={busy.keyfile || !configLoaded}
+                        onClick={() => void saveSettings('keyfile')}
+                      >
+                        {tr('Save path')}
+                      </Button>
+                    </div>
+                  </div>
+                </Tabs.Panel>
+                <Tabs.Panel value="protection" pt="md">
+                  <div id="security-advanced">
+                    <Text size="sm" c="dimmed" mb="md">
+                      {tr('Change the master password, add or replace the local key file, or both.')}
+                    </Text>
+                    <Stack gap="md">
+                      <PasswordInput
+                        id="current-kdbx-pass"
+                        label={tr('Current master password')}
+                        value={currentPassword}
+                        onChange={(event) => setCurrentPassword(event.currentTarget.value)}
+                        visibilityToggleButtonProps={{ 'aria-label': tr('Show password') }}
+                        autoComplete="current-password"
+                        disabled={!configLoaded}
+                        size="sm"
+                      />
 
-                <Box className="security-option">
-                  <Group align="flex-end" gap="sm" wrap="wrap">
-                    <TextInput
-                      id="keyfilePath"
-                      label={`${tr('Key file path on WebDAV')} ${tr('(optional)')}`}
-                      placeholder="passwords/vault.keyx"
-                      value={form.keyfilePath}
-                      onChange={(event) => updateForm('keyfilePath', event.currentTarget.value)}
-                      disabled={!configLoaded}
-                      size="sm"
-                      style={{ flex: '1 1 260px' }}
-                      aria-describedby="cloud-keyfile-hint"
-                    />
-                    <Button
-                      id="save-keyfile"
-                      type="button"
-                      size="sm"
-                      variant="default"
-                      disabled={busy.keyfile || !configLoaded}
-                      onClick={() => void saveSettings('keyfile')}
-                    >
-                      {tr('Save path')}
-                    </Button>
-                  </Group>
-                  <Text id="cloud-keyfile-hint" size="xs" c="dimmed" mt={8}>
-                    {tr('Enter the path of a file already on WebDAV.')}
-                  </Text>
-                </Box>
-              </Stack>
-            </SettingsCard>
+                      <Box>
+                        <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="md">
+                          <PasswordInput
+                            id="changed-kdbx-pass"
+                            label={tr('New master password')}
+                            value={newPassword}
+                            onChange={(event) => setNewPassword(event.currentTarget.value)}
+                            visibilityToggleButtonProps={{ 'aria-label': tr('Show password') }}
+                            autoComplete="new-password"
+                            disabled={!configLoaded}
+                            size="sm"
+                          />
+                          <PasswordInput
+                            id="confirm-changed-kdbx-pass"
+                            label={tr('Confirm new master password')}
+                            value={confirmPassword}
+                            onChange={(event) => setConfirmPassword(event.currentTarget.value)}
+                            visibilityToggleButtonProps={{ 'aria-label': tr('Show password') }}
+                            autoComplete="new-password"
+                            disabled={!configLoaded}
+                            size="sm"
+                          />
+                        </SimpleGrid>
+                        <Text size="xs" c="dimmed" mt={8}>
+                          {tr('Leave both fields blank to keep the current master password.')}
+                        </Text>
+                      </Box>
 
-            <details id="security-advanced" className="settings-card settings-advanced">
-              <summary className="settings-card-header settings-advanced-summary">
-                <span className="settings-card-heading">
-                  <span className="settings-card-title">{tr('Master password and local key file')}</span>
-                  <span className="settings-card-description">{tr('Change the master password, add or replace the local key file, or both.')}</span>
-                </span>
-                <span className="settings-advanced-chevron" aria-hidden="true">
-                  <svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg>
-                </span>
-              </summary>
-              <div className="settings-card-body">
-              <Stack gap="lg">
-                <PasswordInput
-                  id="current-kdbx-pass"
-                  label={tr('Current master password')}
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.currentTarget.value)}
-                  autoComplete="current-password"
+                      <Divider color="#e6eee9" />
+
+                      <Box>
+                        <div className="keyfile-option">
+                          <Box style={{ minWidth: 0 }}>
+                            <Text fw={600} size="sm">{tr('New local key file')}</Text>
+                            <Text
+                              id="generated-keyfile-status"
+                              size="xs"
+                              c="dimmed"
+                              title={tr('Choose or generate a key file to add or replace the Vault key file.')}
+                            >
+                              {generatedStatus}
+                            </Text>
+                          </Box>
+                          <Group gap={6} wrap="wrap" justify="flex-end">
+                            {generatedKeyFile && (
+                              <Button
+                                id="discard-generated-keyfile"
+                                type="button"
+                                size="xs"
+                                variant="subtle"
+                                color="gray"
+                                onClick={discardGeneratedKeyFile}
+                              >
+                                {tr('Discard')}
+                              </Button>
+                            )}
+                            <input
+                              id="new-keyfile-input"
+                              ref={newKeyFileInputRef}
+                              type="file"
+                              accept=".keyx,.key,application/octet-stream,application/xml,text/xml"
+                              style={{ display: 'none' }}
+                              onChange={onNewKeyFileInputChange}
+                            />
+                            <Button
+                              id="choose-new-keyfile"
+                              type="button"
+                              size="xs"
+                              variant="default"
+                              disabled={busy['generate-keyfile']}
+                              onClick={chooseNewKeyFile}
+                            >
+                              {tr('Choose file…')}
+                            </Button>
+                            <Button
+                              id="generate-keyfile"
+                              type="button"
+                              size="xs"
+                              variant="default"
+                              disabled={busy['generate-keyfile']}
+                              onClick={() => void generateAndDownloadKeyFile()}
+                            >
+                              {tr(generatedKeyFile?.source === 'generated' ? 'Generate again' : 'Generate .keyx')}
+                            </Button>
+                          </Group>
+                        </div>
+                        <Text size="xs" c="dimmed" mt={8}>
+                          {tr('The selected or generated key file stays on this page until you apply changes. Keep a separate backup; the Vault will need it after it is added.')}
+                        </Text>
+                      </Box>
+
+                      <details className="settings-details">
+                        <summary>{tr('Technical details')}</summary>
+                        <Text size="xs" c="dimmed" mt={8}>
+                          {tr('PassDav verifies the current password, confirms the newly encrypted KDBX can be reopened, saves the old encrypted file under Backups, and uses the WebDAV ETag to prevent overwriting a newer remote version.')}
+                        </Text>
+                        <Text size="xs" c="dimmed" mt={6}>
+                          {tr('The selected or generated key file is kept only in this page until saving. PassDav never uploads or stores the key file itself. Keep a separate backup: the Vault cannot be opened without it after it is added.')}
+                        </Text>
+                      </details>
+                    </Stack>
+                    <div className="actions">
+                      <Text size="xs" c="dimmed">
+                        {tr('A successful change locks PassDav and clears Quick Unlock.')}
+                      </Text>
+                      <Button
+                        id="apply-protection"
+                        type="button"
+                        size="sm"
+                        disabled={busy['apply-protection'] || !configLoaded || !hasPendingVaultChange}
+                        onClick={() => void applyProtection()}
+                      >
+                        {tr('Apply changes')}
+                      </Button>
+                    </div>
+                  </div>
+                </Tabs.Panel>
+              </Tabs>
+            </Workspace>
+          </div>
+
+          <div id="panel-create" role="tabpanel" aria-labelledby="tab-create" hidden={activeTab !== 'create'}>
+            <Workspace
+              title={tr('Create a new database')}
+              description={tr('PassDav saves the connection settings and creates a new KDBX only if the file does not exist.')}
+              footer={(
+                <Button
+                  id="create-vault"
+                  type="button"
+                  size="sm"
+                  disabled={busy['create-vault'] || !configLoaded}
+                  onClick={() => void createVault()}
+                >
+                  {tr('Create database')}
+                </Button>
+              )}
+            >
+              <Stack gap="md">
+                <details className="destination" open={configLoaded && !savedSettings.url}>
+                  <summary>
+                    {tr('WebDAV destination')}
+                    <span>{form.kdbxPath || tr('Set up connection')}</span>
+                  </summary>
+                  {renderConnectionFields('create-')}
+                </details>
+                <TextInput
+                  id="database-name"
+                  label={tr('Database name')}
+                  description={tr('Display name inside KeePass; this is not the password or the Vault filename.')}
+                  placeholder={tr('My Vault')}
+                  maxLength={128}
+                  value={databaseName}
+                  onChange={(event) => setDatabaseName(event.currentTarget.value)}
                   disabled={!configLoaded}
                   size="sm"
                 />
-
-                <Box>
-                  <Text fw={650} size="sm" mb={10}>{tr('Master password')}</Text>
-                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-                    <PasswordInput
-                      id="changed-kdbx-pass"
-                      label={tr('New master password')}
-                      value={newPassword}
-                      onChange={(event) => setNewPassword(event.currentTarget.value)}
-                      autoComplete="new-password"
-                      disabled={!configLoaded}
-                      size="sm"
-                    />
-                    <PasswordInput
-                      id="confirm-changed-kdbx-pass"
-                      label={tr('Confirm new master password')}
-                      value={confirmPassword}
-                      onChange={(event) => setConfirmPassword(event.currentTarget.value)}
-                      autoComplete="new-password"
-                      disabled={!configLoaded}
-                      size="sm"
-                    />
-                  </SimpleGrid>
-                  <Text size="xs" c="dimmed" mt={8}>
-                    {tr('Leave both fields blank to keep the current master password.')}
-                  </Text>
-                </Box>
-
-                <Divider color="#e6eee9" />
-
-                <Box>
-                  <Text fw={650} size="sm" mb={10}>{tr('Key file')}</Text>
-                  <div className="keyfile-option">
-                    <Box style={{ minWidth: 0 }}>
-                      <Text fw={600} size="sm">{tr('New local key file')}</Text>
-                      <Text
-                        id="generated-keyfile-status"
-                        size="xs"
-                        c="dimmed"
-                        title={tr('Choose or generate a key file to add or replace the Vault key file.')}
-                      >
-                        {generatedStatus}
-                      </Text>
-                    </Box>
-                    <Group gap={6} wrap="wrap" justify="flex-end">
-                      {generatedKeyFile && (
-                        <Button
-                          id="discard-generated-keyfile"
-                          type="button"
-                          size="xs"
-                          variant="subtle"
-                          color="gray"
-                          onClick={discardGeneratedKeyFile}
-                        >
-                          {tr('Discard')}
-                        </Button>
-                      )}
-                      <input
-                        id="new-keyfile-input"
-                        ref={newKeyFileInputRef}
-                        type="file"
-                        accept=".keyx,.key,application/octet-stream,application/xml,text/xml"
-                        style={{ display: 'none' }}
-                        onChange={onNewKeyFileInputChange}
-                      />
-                      <Button
-                        id="choose-new-keyfile"
-                        type="button"
-                        size="xs"
-                        variant="default"
-                        disabled={busy['generate-keyfile']}
-                        onClick={chooseNewKeyFile}
-                      >
-                        {tr('Choose file…')}
-                      </Button>
-                      <Button
-                        id="generate-keyfile"
-                        type="button"
-                        size="xs"
-                        variant="default"
-                        disabled={busy['generate-keyfile']}
-                        onClick={() => void generateAndDownloadKeyFile()}
-                      >
-                        {tr(generatedKeyFile?.source === 'generated' ? 'Generate again' : 'Generate .keyx')}
-                      </Button>
-                    </Group>
-                  </div>
-                  <Text size="xs" c="dimmed" mt={8}>
-                    {tr('The selected or generated key file stays on this page until you apply changes. Keep a separate backup; the Vault will need it after it is added.')}
-                  </Text>
-                </Box>
-
+                <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="md">
+                  <PasswordInput
+                    id="new-kdbx-pass"
+                    label={tr('New master password')}
+                    value={newVaultPassword}
+                    onChange={(event) => setNewVaultPassword(event.currentTarget.value)}
+                    visibilityToggleButtonProps={{ 'aria-label': tr('Show password') }}
+                    autoComplete="new-password"
+                    disabled={!configLoaded}
+                    size="sm"
+                  />
+                  <PasswordInput
+                    id="confirm-kdbx-pass"
+                    label={tr('Confirm master password')}
+                    value={confirmVaultPassword}
+                    onChange={(event) => setConfirmVaultPassword(event.currentTarget.value)}
+                    visibilityToggleButtonProps={{ 'aria-label': tr('Show password') }}
+                    autoComplete="new-password"
+                    disabled={!configLoaded}
+                    size="sm"
+                  />
+                </SimpleGrid>
+                <Alert color="yellow" variant="light" radius="md" className="settings-alert">
+                  {tr('Use a unique password. PassDav does not save it and cannot recover it. Keyfile-based database creation is not supported yet.')}
+                </Alert>
                 <details className="settings-details">
                   <summary>{tr('Technical details')}</summary>
                   <Text size="xs" c="dimmed" mt={8}>
-                    {tr('PassDav verifies the current password, confirms the newly encrypted KDBX can be reopened, saves the old encrypted file under Backups, and uses the WebDAV ETag to prevent overwriting a newer remote version.')}
-                  </Text>
-                  <Text size="xs" c="dimmed" mt={6}>
-                    {tr('The selected or generated key file is kept only in this page until saving. PassDav never uploads or stores the key file itself. Keep a separate backup: the Vault cannot be opened without it after it is added.')}
+                    {tr('PassDav saves the details under Cloud connection before creating the database. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).')}
                   </Text>
                 </details>
               </Stack>
-              </div>
-              <div className="settings-card-footer">
-                <Text size="xs" c="dimmed" className="settings-footer-note">
-                  {tr('A successful change locks PassDav and clears Quick Unlock.')}
-                </Text>
+            </Workspace>
+          </div>
+
+          <div id="panel-recycle" role="tabpanel" aria-labelledby="tab-recycle" hidden={activeTab !== 'recycle'}>
+            <Workspace
+              title={tr('Recycle bin')}
+              description={tr('Deleting an entry moves it here. Unlock PassDav before viewing or restoring deleted entries.')}
+            >
+              <div id="recycle-list">{renderRecycleBin()}</div>
+            </Workspace>
+          </div>
+
+          <div id="panel-backups" role="tabpanel" aria-labelledby="tab-backups" hidden={activeTab !== 'backups'}>
+            <Workspace
+              title={tr('Encrypted backups')}
+              description={tr('Five recent local snapshots from before a write')}
+            >
+              <Stack gap="md">
+                <div id="backup-list">{renderBackups()}</div>
+                <details className="settings-details">
+                  <summary>{tr('Technical details')}</summary>
+                  <Text size="xs" c="dimmed" mt={8}>
+                    {tr('Backups are complete encrypted KDBX files stored locally in this browser profile. Download them at any time, or restore one with an ETag-protected WebDAV write.')}
+                  </Text>
+                </details>
+              </Stack>
+            </Workspace>
+          </div>
+
+          <div id="panel-health" role="tabpanel" aria-labelledby="tab-health" hidden={activeTab !== 'health'}>
+            <Workspace
+              title={tr('Offline password health')}
+              description={tr('Scans only the unlocked local Vault')}
+              action={(
                 <Button
-                  id="apply-protection"
+                  id="run-health-report"
                   type="button"
                   size="sm"
-                  disabled={busy['apply-protection'] || !configLoaded}
-                  onClick={() => void applyProtection()}
+                  loading={busy.health}
+                  disabled={busy.health || !configLoaded}
+                  onClick={() => void runHealthReport()}
                 >
-                  {tr('Apply changes')}
+                  {tr('Run offline report')}
                 </Button>
-              </div>
-            </details>
-          </div>
-        </div>
-
-        <div id="panel-create" role="tabpanel" aria-labelledby="tab-create" hidden={activeTab !== 'create'}>
-          <SettingsCard
-            title={tr('Create a new database')}
-            description={tr('Creates only when the remote file does not exist')}
-            footer={(
-              <Button
-                id="create-vault"
-                type="button"
-                size="sm"
-                disabled={busy['create-vault'] || !configLoaded}
-                onClick={() => void createVault()}
-              >
-                {tr('Create database')}
-              </Button>
-            )}
-          >
-            <Stack gap="md">
-              <TextInput
-                id="database-name"
-                label={tr('Database name')}
-                description={tr('Display name inside KeePass; this is not the password or the Vault filename.')}
-                placeholder={tr('My Vault')}
-                maxLength={128}
-                value={databaseName}
-                onChange={(event) => setDatabaseName(event.currentTarget.value)}
-                disabled={!configLoaded}
-                size="sm"
-              />
-              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-                <PasswordInput
-                  id="new-kdbx-pass"
-                  label={tr('New master password')}
-                  value={newVaultPassword}
-                  onChange={(event) => setNewVaultPassword(event.currentTarget.value)}
-                  autoComplete="new-password"
-                  disabled={!configLoaded}
-                  size="sm"
-                />
-                <PasswordInput
-                  id="confirm-kdbx-pass"
-                  label={tr('Confirm master password')}
-                  value={confirmVaultPassword}
-                  onChange={(event) => setConfirmVaultPassword(event.currentTarget.value)}
-                  autoComplete="new-password"
-                  disabled={!configLoaded}
-                  size="sm"
-                />
-              </SimpleGrid>
-              <Alert color="yellow" variant="light" radius="md" className="settings-alert">
-                {tr('Use a unique password. PassDav does not save it and cannot recover it. Keyfile-based database creation is not supported yet.')}
-              </Alert>
-              <details className="settings-details">
-                <summary>{tr('Technical details')}</summary>
-                <Text size="xs" c="dimmed" mt={8}>
-                  {tr('PassDav saves the details under Cloud connection before creating the database. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).')}
-                </Text>
-              </details>
-            </Stack>
-          </SettingsCard>
-        </div>
-
-        <div id="panel-recycle" role="tabpanel" aria-labelledby="tab-recycle" hidden={activeTab !== 'recycle'}>
-          <SettingsCard
-            title={tr('Recycle bin')}
-            description={tr('Deleting an entry moves it here. Unlock PassDav before viewing or restoring deleted entries.')}
-          >
-            <div id="recycle-list">{renderRecycleBin()}</div>
-          </SettingsCard>
-        </div>
-
-        <div id="panel-backups" role="tabpanel" aria-labelledby="tab-backups" hidden={activeTab !== 'backups'}>
-          <SettingsCard
-            title={tr('Encrypted backups')}
-            description={tr('Five recent local snapshots from before a write')}
-          >
-            <Stack gap="md">
-              <div id="backup-list">{renderBackups()}</div>
-              <details className="settings-details">
-                <summary>{tr('Technical details')}</summary>
-                <Text size="xs" c="dimmed" mt={8}>
-                  {tr('Backups are complete encrypted KDBX files stored locally in this browser profile. Download them at any time, or restore one with an ETag-protected WebDAV write.')}
-                </Text>
-              </details>
-            </Stack>
-          </SettingsCard>
-        </div>
-
-        <div id="panel-health" role="tabpanel" aria-labelledby="tab-health" hidden={activeTab !== 'health'}>
-          <SettingsCard
-            title={tr('Offline password health')}
-            description={tr('Scans only the unlocked local Vault')}
-            footer={(
-              <Button
-                id="run-health-report"
-                type="button"
-                size="sm"
-                loading={busy.health}
-                disabled={busy.health || !configLoaded}
-                onClick={() => void runHealthReport()}
-              >
-                {tr('Run offline report')}
-              </Button>
-            )}
-          >
-            <Stack gap="md">
-              <Text size="xs" c="dimmed">
-                {tr('Checks missing, weak, reused, and expired passwords without contacting any external service. Password values never leave the trusted service worker.')}
-              </Text>
+              )}
+            >
               {renderHealthReport()}
-            </Stack>
-          </SettingsCard>
-        </div>
-            </Paper>
+            </Workspace>
           </div>
-        </div>
+        </main>
+      </div>
 
       {toast && (
         <div
@@ -1793,7 +1751,6 @@ export default function OptionsApp() {
           </Button>
         </Group>
       </Modal>
-    </Container>
-    </Box>
+    </div>
   );
 }

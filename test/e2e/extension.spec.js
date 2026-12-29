@@ -203,6 +203,15 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await expect(language).toBeEnabled();
     expect((await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config)
       .toMatchObject({ language: 'en', kdbxPath: 'vault.kdbx' });
+    await optionsPage.getByRole('tab', { name: 'Create database' }).click();
+    await optionsPage.locator('#panel-create .destination > summary').click();
+    await expect(optionsPage.locator('#create-kdbxPath')).toHaveValue('language-draft.kdbx');
+    await optionsPage.locator('#create-kdbxPath').fill('new-draft.kdbx');
+    await optionsPage.getByRole('tab', { name: 'Cloud connection' }).click();
+    await expect(draftPath).toHaveValue('new-draft.kdbx');
+    expect((await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config.kdbxPath)
+      .toBe('vault.kdbx');
+    await draftPath.fill('language-draft.kdbx');
     await language.selectOption('zh-CN');
     await expect(optionsPage.getByRole('tab', { name: '云端连接' })).toBeVisible();
     await expect(draftPath).toHaveValue('language-draft.kdbx');
@@ -238,7 +247,8 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await saveSecurity.click();
     await expect(optionsPage.locator('#msg')).toHaveText('已在此浏览器保存密钥文件的访问权限。');
 
-    await optionsPage.locator('#security-advanced > summary').click();
+    await optionsPage.getByRole('tab', { name: '修改主密码或密钥文件' }).click();
+    await expect(idleTimeout).toBeHidden();
     await optionsPage.locator('#choose-new-keyfile').click();
     await expect(optionsPage.locator('#generated-keyfile-status')).toHaveText('待添加：test.keyx');
     await applyProtection.click();
@@ -246,6 +256,8 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await optionsPage.locator('#discard-generated-keyfile').click();
     expect(await optionsPage.evaluate(() => window.saveRequests)).toEqual([]);
 
+    await optionsPage.getByRole('tab', { name: '解锁设置' }).click();
+    await expect(applyProtection).toBeHidden();
     await idleTimeout.fill('960');
     await saveSecurity.click();
     await expect(optionsPage.locator('#msg')).toHaveText('设置已保存。');
@@ -596,6 +608,15 @@ test('restores an encrypted connection profile from Chrome Sync on a fresh profi
     expect(envelope).toBeTruthy();
     expect(JSON.stringify(envelope)).not.toContain(baseUrl);
     expect(JSON.stringify(envelope)).not.toContain(MASTER_PASSWORD);
+
+    await optionsA.locator('#disable-connection-sync').click();
+    await optionsA.getByRole('button', { name: '取消' }).click();
+    await expect(optionsA.locator('#disable-connection-sync')).toBeChecked();
+    await optionsA.locator('#disable-connection-sync').click();
+    await optionsA.getByRole('button', { name: '继续' }).click();
+    await expect(optionsA.locator('#enable-connection-sync')).not.toBeChecked();
+    await expect(optionsA.locator('#connection-sync-badge')).toHaveText('已关闭');
+
     await first.context.close();
     first = null;
 
