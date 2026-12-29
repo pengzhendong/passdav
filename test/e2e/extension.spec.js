@@ -238,6 +238,7 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await saveSecurity.click();
     await expect(optionsPage.locator('#msg')).toHaveText('已在此浏览器保存密钥文件的访问权限。');
 
+    await optionsPage.locator('#security-advanced > summary').click();
     await optionsPage.locator('#choose-new-keyfile').click();
     await expect(optionsPage.locator('#generated-keyfile-status')).toHaveText('待添加：test.keyx');
     await applyProtection.click();
