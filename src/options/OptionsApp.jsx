@@ -1349,12 +1349,6 @@ export default function OptionsApp() {
                 <Text id="connection-sync-status" role="status" size="xs" c={connectionSyncStatus?.error ? 'red.8' : 'dimmed'} mt={4}>
                   {showSyncStatus ? syncStatusNote : tr('Sync encrypted connection settings across your devices.')}
                 </Text>
-                <details className="settings-details">
-                  <summary>{tr('What gets synced?')}</summary>
-                  <Text size="xs" c="dimmed" mt={6}>
-                    {tr('Syncs the WebDAV URL, Vault path, username, password, and remote key-file path through Chrome Sync. The profile is encrypted locally with your Vault master password before upload; the master password and local key file never leave this device.')}
-                  </Text>
-                </details>
               </div>
               <Switch
                 id={syncEnabled ? 'disable-connection-sync' : 'enable-connection-sync'}
@@ -1575,15 +1569,6 @@ export default function OptionsApp() {
                         </Text>
                       </Box>
 
-                      <details className="settings-details">
-                        <summary>{tr('Technical details')}</summary>
-                        <Text size="xs" c="dimmed" mt={8}>
-                          {tr('PassDav verifies the current password, confirms the newly encrypted KDBX can be reopened, saves the old encrypted file under Backups, and uses the WebDAV ETag to prevent overwriting a newer remote version.')}
-                        </Text>
-                        <Text size="xs" c="dimmed" mt={6}>
-                          {tr('The selected or generated key file is kept only in this page until saving. PassDav never uploads or stores the key file itself. Keep a separate backup: the Vault cannot be opened without it after it is added.')}
-                        </Text>
-                      </details>
                     </Stack>
                     <div className="actions">
                       <Text size="xs" c="dimmed">
@@ -1665,12 +1650,6 @@ export default function OptionsApp() {
                 <Alert color="yellow" variant="light" radius="md" className="settings-alert">
                   {tr('Use a unique password. PassDav does not save it and cannot recover it. Keyfile-based database creation is not supported yet.')}
                 </Alert>
-                <details className="settings-details">
-                  <summary>{tr('Technical details')}</summary>
-                  <Text size="xs" c="dimmed" mt={8}>
-                    {tr('PassDav saves the details under Cloud connection before creating the database. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).')}
-                  </Text>
-                </details>
               </Stack>
             </Workspace>
           </div>
@@ -1689,15 +1668,7 @@ export default function OptionsApp() {
               title={tr('Encrypted backups')}
               description={tr('Five recent local snapshots from before a write')}
             >
-              <Stack gap="md">
-                <div id="backup-list">{renderBackups()}</div>
-                <details className="settings-details">
-                  <summary>{tr('Technical details')}</summary>
-                  <Text size="xs" c="dimmed" mt={8}>
-                    {tr('Backups are complete encrypted KDBX files stored locally in this browser profile. Download them at any time, or restore one with an ETag-protected WebDAV write.')}
-                  </Text>
-                </details>
-              </Stack>
+              <div id="backup-list">{renderBackups()}</div>
             </Workspace>
           </div>
 

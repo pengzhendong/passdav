@@ -187,10 +187,6 @@ main > [role=tabpanel] {
   margin-top: 2px;
 }
 
-.sync-row details {
-  margin-top: 6px;
-}
-
 summary {
   color: var(--green);
   font-size: 13px;
