@@ -85,4 +85,4 @@ export const CREDENTIAL_STORAGE = {
 
 export const DEFAULT_IDLE_TIMEOUT_SEC = 15 * 60; // 15 minutes
 
-/** @typedef {{ url:string, webdavUser?:string, kdbxPath:string, keyfilePath?:string, strategy:string, credentialStorage:'session'|'local', idleTimeoutSec:number, language:'zh-CN'|'en', connectionSync?:boolean, connectionSyncSalt?:string }} Config */
+/** @typedef {{ url:string, webdavUser?:string, kdbxPath:string, strategy:string, credentialStorage:'session'|'local', idleTimeoutSec:number, language:'zh-CN'|'en', connectionSync?:boolean, connectionSyncSalt?:string }} Config */

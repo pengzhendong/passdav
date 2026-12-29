@@ -15,7 +15,7 @@ PassDav is a browser extension that opens a KeePass-compatible KDBX vault stored
 
 PassDav reads and processes the following data locally to provide the password-manager features:
 
-- **Vault data** from the KDBX file and optional key file you choose on WebDAV, including entries, notes, attachments, history, and TOTP data. The vault is decrypted in browser memory. An encrypted KDBX cache and up to five encrypted pre-write backups may be stored in this browser's extension storage.
+- **Vault data** from the KDBX file you choose on WebDAV and, if the Vault uses one, the local key file you select, including entries, notes, attachments, history, and TOTP data. The vault is decrypted in browser memory. An encrypted KDBX cache and up to five encrypted pre-write backups may be stored in this browser's extension storage.
 - **Authentication information** you enter or store, such as your Vault master password, WebDAV credentials, and logins in your vault. The Vault master password is never persisted. Once the Vault is unlocked, WebDAV credentials are used from this browser session. With persistent credentials enabled (the default), the WebDAV password is stored encrypted at rest in this browser's extension storage using an Argon2id-derived key from the Vault master password and AES-GCM. If you select session-only credentials, they are kept only in session storage and are cleared when Chrome exits or the extension reloads. The optional Chrome Sync feature is described below.
 - **Website content and form fields.** Content scripts read login and TOTP fields and page content on HTTP(S) pages so that PassDav can detect fields and offer to fill or save credentials when you ask it to. Page content is not sent to the developer.
 - **Website addresses.** PassDav uses the current tab's address and saved entry URLs to match entries and show site icons. This information is not sent to the developer.
@@ -32,7 +32,6 @@ Chrome Sync is off by default. If you explicitly enable it under **Settings → 
 - Vault path
 - WebDAV username
 - WebDAV password
-- Remote key-file path, if configured
 
 PassDav encrypts the profile locally before writing it. The encryption key is derived from your Vault master password using Argon2id; the profile is encrypted with AES-GCM. The derived key is held only in the extension's service-worker memory while the Vault is unlocked and is cleared on lock. Your Vault master password and local key file are not included in the profile and are never uploaded.
 
@@ -44,7 +43,7 @@ You can turn Chrome Sync off in PassDav at any time. Doing so removes the synced
 
 PassDav does not share your data with the developer or with advertising, analytics, or data-broker services. The only recipients of data are:
 
-- **Your WebDAV server and its provider.** PassDav sends WebDAV requests, including your WebDAV credentials, and reads or writes the KDBX vault and optional key file you chose. Your WebDAV provider handles that data under its own terms and privacy policy.
+- **Your WebDAV server and its provider.** PassDav sends WebDAV requests, including your WebDAV credentials, and reads or writes the KDBX vault you chose. Your WebDAV provider handles that data under its own terms and privacy policy.
 - **Google Chrome Sync.** Only if you enable PassDav's Chrome Sync option, the encrypted connection profile described above may be synchronized through your Google account. Google handles Chrome Sync data under its privacy policy.
 - **Google Chrome and the Chrome Web Store.** Installing, updating, and using a Chrome extension involves the Chrome browser and the Chrome Web Store under Google's terms and policies.
 

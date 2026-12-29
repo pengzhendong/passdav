@@ -145,7 +145,6 @@ async function handle(msg, sender) {
       return {
         locked: !store.isLoaded(),
         configured: Boolean(cfg.url && cfg.kdbxPath),
-        hasKeyfile: Boolean(cfg.keyfilePath),
         strategy: cfg.strategy,
         idleTimeoutSec: cfg.idleTimeoutSec,
         language: cfg.language,
@@ -472,12 +471,11 @@ async function handle(msg, sender) {
         const config = msg.configPatch ? { ...previous, ...msg.configPatch } : msg.config;
         if (config?.url) {
           assertSafeWebdavUrl(joinUrl(config.url, config.kdbxPath));
-          if (config.keyfilePath) assertSafeWebdavUrl(joinUrl(config.url, config.keyfilePath));
         }
         const vaultChanged = joinUrl(previous.url, previous.kdbxPath)
           !== joinUrl(config?.url, config?.kdbxPath);
         const save = () => saveVaultSettings(config, vaultChanged);
-        if (vaultChanged || previous.keyfilePath !== (config?.keyfilePath || '')) {
+        if (vaultChanged) {
           return persistQueue.enqueue(save, {
             timeoutMs: 60 * 1000,
             timeoutMessage: 'A Vault write is still in progress. Save settings again after it finishes.',
@@ -580,7 +578,6 @@ async function saveWebdavConnection({ connection, webdavPass }) {
     webdavUser: user,
     credentialStorage: connection.credentialStorage,
   };
-  if (config.keyfilePath) assertSafeWebdavUrl(joinUrl(url, config.keyfilePath));
   const vaultChanged = joinUrl(previous.url, previous.kdbxPath) !== fullUrl;
   const cached = pass || vaultChanged ? null : await safeGetCachedVault(fullUrl);
 

@@ -160,7 +160,6 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     const config = {
       url: baseUrl,
       kdbxPath: 'vault.kdbx',
-      keyfilePath: '',
       strategy: 'remember',
       credentialStorage: 'session',
       idleTimeoutSec: 900,
@@ -285,16 +284,6 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
     await expect(optionsPage.locator('#msg')).toHaveText('服务器返回的文件不是 KeePass 密码库，请检查密码库路径。');
     expect((await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config.kdbxPath).toBe('vault.kdbx');
     await optionsPage.locator('#kdbxPath').fill('vault.kdbx');
-
-    await optionsPage.getByRole('tab', { name: '解锁与安全' }).click();
-    await optionsPage.locator('#keyfilePath').fill('cloud.keyx');
-    await optionsPage.getByRole('button', { name: '保存路径' }).click();
-    await expect.poll(async () => (await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config.keyfilePath)
-      .toBe('cloud.keyx');
-    await optionsPage.locator('#keyfilePath').clear();
-    await optionsPage.getByRole('button', { name: '保存路径' }).click();
-    await expect.poll(async () => (await sendExtensionMessage(optionsPage, { type: 'get-config' })).data.config.keyfilePath)
-      .toBe('');
 
     await optionsPage.evaluate(async () => {
       const directory = await navigator.storage.getDirectory();

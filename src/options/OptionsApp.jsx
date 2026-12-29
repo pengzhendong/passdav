@@ -61,12 +61,10 @@ const ALIGNED_FIELD_STYLES = {
 const SETTINGS_FIELDS = {
   connection: ['url', 'kdbxPath', 'webdavUser', 'credentialStorage'],
   unlock: ['idleTimeoutSec'],
-  keyfile: ['keyfilePath'],
 };
 const DEFAULT_FORM = {
   url: '',
   kdbxPath: '',
-  keyfilePath: '',
   credentialStorage: 'local',
   idleTimeoutSec: 900,
   webdavUser: '',
@@ -78,7 +76,6 @@ function normalizeSettings(values) {
   return {
     url: String(values.url || '').trim().replace(/\/+$/, ''),
     kdbxPath: String(values.kdbxPath || '').trim().replace(/^\/+/, ''),
-    keyfilePath: String(values.keyfilePath || '').trim().replace(/^\/+/, ''),
     credentialStorage: values.credentialStorage || 'local',
     idleTimeoutSec: Number.isFinite(idle) && idle ? idle : 900,
     webdavUser: String(values.webdavUser || '').trim(),
@@ -278,7 +275,6 @@ export default function OptionsApp() {
         ...DEFAULT_FORM,
         url: cfg.url || '',
         kdbxPath: cfg.kdbxPath || '',
-        keyfilePath: cfg.keyfilePath || '',
         credentialStorage: cfg.credentialStorage || 'local',
         idleTimeoutSec: cfg.idleTimeoutSec || 900,
         webdavUser: cfg.webdavUser || '',
@@ -334,7 +330,7 @@ export default function OptionsApp() {
 
   const hasPendingVaultChange = Boolean(generatedKeyFile || newPassword || confirmPassword);
   const hasUnsaved = configLoaded && (
-    ['connection', 'unlock', 'keyfile'].some((section) => hasUnsavedSettings(section))
+    ['connection', 'unlock'].some((section) => hasUnsavedSettings(section))
     || hasPendingVaultChange
   );
   useEffect(() => {
@@ -621,7 +617,7 @@ export default function OptionsApp() {
       show('Save the connection first, then turn on Chrome Sync.', 'error', 7000);
       return;
     }
-    if (!(await askConfirm(tr('Chrome Sync will store this encrypted profile in your Google account: WebDAV URL, Vault path, username, password, and remote key-file path. Your Vault master password and local key file are not uploaded. Continue?')))) {
+    if (!(await askConfirm(tr('Chrome Sync will store this encrypted profile in your Google account: WebDAV URL, Vault path, username, and password. Your Vault master password and local key file are not uploaded. Continue?')))) {
       return;
     }
     setBusyKey('sync', true);
@@ -809,11 +805,9 @@ export default function OptionsApp() {
   async function applyProtection() {
     if (busy['apply-protection']) return;
     if (!hasPendingVaultChange) return;
-    const { url, kdbxPath, keyfilePath } = readSettings();
-    if (url !== savedSettings.url
-        || kdbxPath !== savedSettings.kdbxPath
-        || keyfilePath !== savedSettings.keyfilePath) {
-      show('Save the connection and WebDAV key file changes before applying database protection.', 'error', 7000);
+    const { url, kdbxPath } = readSettings();
+    if (url !== savedSettings.url || kdbxPath !== savedSettings.kdbxPath) {
+      show('Save the connection changes before applying database protection.', 'error', 7000);
       return;
     }
     setBusyKey('apply-protection', true);
@@ -852,17 +846,12 @@ export default function OptionsApp() {
         return null;
       }
     }
-    if (addsKeyFile && savedSettings.keyfilePath) {
-      show('Clear and save the WebDAV key file path before adding a local key file.', 'error', 7000);
-      return null;
-    }
     const currentKeyFileBase64 = await readRememberedUnlockKeyFileBase64();
     return {
       currentPassword,
       expectedConfig: {
         url: savedSettings.url,
         kdbxPath: savedSettings.kdbxPath,
-        keyfilePath: savedSettings.keyfilePath,
       },
       newPassword: changesPassword ? newPassword : '',
       passwordConfirmation: changesPassword ? confirmPassword : '',
@@ -920,10 +909,6 @@ export default function OptionsApp() {
     }
     if (newVaultPassword !== confirmVaultPassword) {
       show('The two master passwords do not match.', 'error');
-      return;
-    }
-    if (savedSettings.keyfilePath) {
-      show('Clear and save the WebDAV key file path before creating a database.', 'error');
       return;
     }
     setBusyKey('create-vault', true);
@@ -1436,29 +1421,6 @@ export default function OptionsApp() {
                         {tr(rememberedKeyFile ? 'Replace and save…' : 'Choose and save…')}
                       </Button>
                     </Group>
-                  </div>
-                  <div className="preference">
-                    <div>
-                      <label htmlFor="keyfilePath">{tr('Key file path on WebDAV')}</label>
-                      <Text size="xs" c="dimmed">{tr('Optional. Clear the path and save to stop using this file.')}</Text>
-                    </div>
-                    <div className="controls">
-                      <TextInput
-                        id="keyfilePath"
-                        placeholder="passwords/vault.keyx"
-                        value={form.keyfilePath}
-                        onChange={(event) => updateForm('keyfilePath', event.currentTarget.value)}
-                        disabled={!configLoaded}
-                      />
-                      <Button
-                        id="save-keyfile"
-                        variant="default"
-                        disabled={busy.keyfile || !configLoaded}
-                        onClick={() => void saveSettings('keyfile')}
-                      >
-                        {tr('Save path')}
-                      </Button>
-                    </div>
                   </div>
                 </Tabs.Panel>
                 <Tabs.Panel value="protection" pt="md">

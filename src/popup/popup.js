@@ -544,9 +544,6 @@ async function onUnlock(e) {
     if (Number.isFinite(timings?.localReadyMs)) {
       timingParts.unshift(tr('localReadyTiming', { ready: formatCompactDuration(timings.localReadyMs) }));
     }
-    if (Number.isFinite(timings?.keyfileMs)) {
-      timingParts.push(tr('unlockKeyfileTiming', { keyfile: formatCompactDuration(timings.keyfileMs) }));
-    }
     showTimingStatus(timingParts.join(' · '), UNLOCK_TIMING_DISPLAY_MS);
   } catch (error) {
     if (attemptId !== unlockAttemptId) return;
@@ -598,14 +595,8 @@ function updateLocalKeyFileRow() {
     name.textContent = tr('Could not load the remembered key file');
     name.title = name.textContent;
   } else {
-    const remoteConfigured = state.hasKeyfile === true;
-    const label = remoteConfigured
-      ? 'Using WebDAV key file'
-      : 'Choose a file under Unlock and security';
-    name.textContent = tr(label);
-    name.title = tr(remoteConfigured
-      ? 'The WebDAV key file configured under Unlock and security will be used'
-      : 'Select and save a local key file under Unlock and security');
+    name.textContent = tr('Choose a file under Unlock and security');
+    name.title = tr('Select and save a local key file under Unlock and security');
   }
   $('#remember-local-keyfile').disabled = !localKeyFileHandle;
   $('#remember-local-keyfile').checked = localKeyFileRemembered;

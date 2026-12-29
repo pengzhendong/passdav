@@ -63,8 +63,7 @@ export async function unlockVault(msg, {
   if (!auth) throw new Error('No WebDAV credentials. Configure in Options.');
   const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);
   const cached = await safeGetCachedVault(fullUrl);
-  const needsRemoteKeyFile = Boolean(cfg.keyfilePath && !hasLocalKeyFile && !quickUnlockRequested);
-  const canPrepareCachedVault = Boolean(cached && !needsRemoteKeyFile);
+  const canPrepareCachedVault = Boolean(cached);
   notifyUnlockProgress(canPrepareCachedVault
     ? 'Syncing and unlocking the Vault…'
     : 'Downloading and unlocking the Vault…');
@@ -74,9 +73,6 @@ export async function unlockVault(msg, {
     completedVaultRequest = outcome;
     return outcome;
   });
-  const keyfileRequest = needsRemoteKeyFile
-    ? settle(fetchKdbx(joinUrl(cfg.url, cfg.keyfilePath), auth))
-    : null;
   let cachedOutcome = null;
   let cacheActivated = false;
   let localReadyMs = null;
@@ -124,7 +120,6 @@ export async function unlockVault(msg, {
   let downloaded = false;
   let online = false;
   let usePreparedCache = false;
-  let keyfileMs = null;
   const vaultOutcome = await vaultRequest;
   vaultSession.assertCurrent(unlockGeneration);
   if (!vaultOutcome.error) {
@@ -141,7 +136,7 @@ export async function unlockVault(msg, {
     online = true;
   } else {
     const error = vaultOutcome.error;
-    if (!canUseCacheAfterRemoteError(cached, needsRemoteKeyFile, error)) {
+    if (!canUseCacheAfterRemoteError(cached, error)) {
       discardPendingArgon2Session();
       if (cacheActivated) await cred.lock();
       throw error;
@@ -168,11 +163,6 @@ export async function unlockVault(msg, {
       let keyFile = null;
       if (hasLocalKeyFile) {
         keyFile = decodeLocalKeyFileBase64(localKeyFileBase64);
-      } else if (keyfileRequest) {
-        const keyfileOutcome = await keyfileRequest;
-        if (keyfileOutcome.error) throw keyfileOutcome.error;
-        keyfileMs = Math.round(keyfileOutcome.elapsedMs);
-        keyFile = keyfileOutcome.value.buffer;
       }
       const decryptStartedAt = performance.now();
       await ensureArgon2();
@@ -196,7 +186,7 @@ export async function unlockVault(msg, {
     if (error?.code === 'InvalidKey') {
       throw new Error(
         `Unable to unlock KDBX: ${detail}. ` +
-        `Check the master password${cfg.keyfilePath || hasLocalKeyFile ? ' and key file' : ''}.`,
+        `Check the master password${hasLocalKeyFile ? ' and key file' : ''}.`,
       );
     }
     throw new Error(`Unable to unlock KDBX: ${detail}`);
@@ -238,7 +228,6 @@ export async function unlockVault(msg, {
     timings: {
       totalMs: Math.round(performance.now() - unlockStartedAt),
       webdavMs: Math.round(vaultOutcome.elapsedMs),
-      keyfileMs,
       decryptMs: Math.round(decryptMs),
       localReadyMs,
       argon2Ms: argon2.reduce((sum, item) => sum + item.deriveMs, 0),

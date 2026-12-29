@@ -212,7 +212,6 @@ test('diagnostics report useful state without connection or Vault identifiers', 
     config: {
       url: 'https://secret-user:secret-pass@private.example.com/webdav',
       kdbxPath: 'personal/identity.kdbx',
-      keyfilePath: 'private/vault.keyx',
       credentialStorage: 'session',
       idleTimeoutSec: 900,
       language: 'zh-CN',
@@ -233,7 +232,6 @@ test('diagnostics report useful state without connection or Vault identifiers', 
     'secret-user',
     'secret-pass',
     'identity.kdbx',
-    'vault.keyx',
   ]) {
     assert.equal(serialized.includes(secret), false);
   }
@@ -671,10 +669,10 @@ test('local-first unlock reuses cache only for confirmed or transient-safe cases
   assert.equal(remoteResultUsesCache(cached, { notModified: false, etag: 'W/"vault-v1"' }), true);
   assert.equal(remoteResultUsesCache(cached, { notModified: false, etag: '"vault-v2"' }), false);
 
-  assert.equal(canUseCacheAfterRemoteError(cached, false, { isNetworkError: true }), true);
-  assert.equal(canUseCacheAfterRemoteError(cached, false, { status: 503 }), true);
-  assert.equal(canUseCacheAfterRemoteError(cached, false, { status: 401 }), false);
-  assert.equal(canUseCacheAfterRemoteError(cached, true, { isNetworkError: true }), false);
+  assert.equal(canUseCacheAfterRemoteError(cached, { isNetworkError: true }), true);
+  assert.equal(canUseCacheAfterRemoteError(cached, { status: 503 }), true);
+  assert.equal(canUseCacheAfterRemoteError(cached, { status: 401 }), false);
+  assert.equal(canUseCacheAfterRemoteError(null, { isNetworkError: true }), false);
 });
 
 test('local key files encode and decode exactly and reject malformed or oversized input', async () => {
@@ -1254,7 +1252,6 @@ test('Chrome Sync connection profiles encrypt WebDAV credentials before leaving 
   const profile = {
     url: 'https://dav.example.com',
     kdbxPath: 'passwords/vault.kdbx',
-    keyfilePath: 'passwords/vault.keyx',
     webdavUser: 'alice',
     webdavPass: 'webdav secret value',
   };
@@ -1299,7 +1296,6 @@ test('Chrome Sync envelopes reject malformed data and unsafe KDF settings', asyn
   const profile = {
     url: 'https://dav.example.com',
     kdbxPath: 'vault.kdbx',
-    keyfilePath: '',
     webdavUser: 'alice',
     webdavPass: 'secret',
   };

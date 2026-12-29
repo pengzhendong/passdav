@@ -136,7 +136,6 @@ export async function prepareConnectionBeforeUnlock(password) {
           ...cfg,
           url: profile.url,
           kdbxPath: profile.kdbxPath,
-          keyfilePath: profile.keyfilePath,
           connectionSyncSalt: candidate.envelope.kdf.salt,
           ...(candidate.source === 'sync' ? { connectionSync: true } : {}),
         }, { user: profile.webdavUser, pass: profile.webdavPass });
@@ -282,16 +281,12 @@ async function readProfile(area, key) {
 
 function validateProfileConnection(profile) {
   assertSafeWebdavUrl(profile.url);
-  if (profile.keyfilePath) {
-    assertSafeWebdavUrl(new URL(profile.keyfilePath, `${profile.url.replace(/\/+$/, '')}/`).href);
-  }
 }
 
 function profileFromConfig(cfg, auth) {
   return {
     url: cfg.url,
     kdbxPath: cfg.kdbxPath,
-    keyfilePath: cfg.keyfilePath || '',
     webdavUser: auth.user,
     webdavPass: auth.pass,
   };

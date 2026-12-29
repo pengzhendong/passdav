@@ -34,7 +34,6 @@ let onLockCallback = null;
 const DEFAULT_CONFIG = {
   url: '',
   kdbxPath: '',
-  keyfilePath: '',
   strategy: STRATEGY.REMEMBER,
   credentialStorage: CREDENTIAL_STORAGE.LOCAL,
   idleTimeoutSec: DEFAULT_IDLE_TIMEOUT_SEC,
@@ -49,7 +48,6 @@ function normalizeConfig(cfg = {}) {
   return {
     url: typeof cfg.url === 'string' ? cfg.url.trim() : '',
     kdbxPath: typeof cfg.kdbxPath === 'string' ? cfg.kdbxPath.trim() : '',
-    keyfilePath: typeof cfg.keyfilePath === 'string' ? cfg.keyfilePath.trim() : '',
     // Older versions exposed in-memory strategies that required duplicate
     // credential fields in the popup. Migrate all configurations to the
     // settings-only model.

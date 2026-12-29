@@ -108,7 +108,7 @@ Chrome Web Store 的 User Data FAQ 明确说明：**即使用户数据只在本�
 
 Chrome Sync 默认关闭，开启时界面会明确说明：
 
-- 会通过 Chrome Sync 保存 WebDAV URL、Vault 路径、用户名、WebDAV 密码和远端密钥文件路径；
+- 会通过 Chrome Sync 保存 WebDAV URL、Vault 路径、用户名和 WebDAV 密码；
 - 在发送给 Chrome Sync 之前，在本机用由 Vault 主密码派生的 Argon2id 密钥加密；
 - Vault 主密码和本地密钥文件不会被上传；
 - 关闭 Chrome Sync 会删除同步副本。

@@ -39,7 +39,7 @@ PassDav is a Chromium browser extension that opens a KeePass-compatible `.kdbx` 
 | **Edit without leaving the browser** | Create, update, move, delete, restore, and inspect entry history. |
 | **Sync defensively** | Conditional WebDAV writes, encrypted backups, serialized mutations, and conservative three-way conflict handling. |
 | **Work locally** | Reuse an encrypted cache, unlock read-only while offline, and generate passwords without a network request. |
-| **Stay KeePass-compatible** | KDBX 4, Argon2d/Argon2id, local or WebDAV key files, KeePassXC TOTP fields, attachments, and multiple URLs. |
+| **Stay KeePass-compatible** | KDBX 4, Argon2d/Argon2id, local key files, KeePassXC TOTP fields, attachments, and multiple URLs. |
 | **Portable connection** | Optional Chrome Sync carries an encrypted WebDAV connection profile to a new Chrome profile. |
 
 ## Highlights
@@ -83,7 +83,7 @@ Then load the generated `dist/` directory as an unpacked extension.
 4. Open the popup, enter the KDBX master password, and unlock.
 5. Visit a login page and click the PassDav icon inside a detected field, or choose an entry from the popup.
 
-You can also create a new password-only KDBX 4 database from the **Create database** tab. Add a local key file afterward under **Unlock and security → Change database protection** if you want two-factor database credentials.
+You can also create a new password-only KDBX 4 database from the **Create database** tab. Add a local key file afterward under **Unlock and security → Change password or key file** if you want two-factor database credentials.
 
 ### Move to a new computer with Chrome Sync
 
@@ -91,7 +91,7 @@ You can also create a new password-only KDBX 4 database from the **Create databa
 2. Under **Chrome Sync**, select **Enable Chrome Sync**. The encrypted profile is uploaded immediately when the Vault is unlocked, otherwise at the next full master-password unlock.
 3. On the new computer, sign in to Chrome with the same account and keep extension synchronization enabled. Open the PassDav popup and enter the Vault master password. PassDav decrypts the synced connection profile, restores the WebDAV connection, and unlocks the Vault.
 
-Only the WebDAV URL, Vault path, WebDAV user and password, and the remote key-file path are included. The master password, local key file, language, and idle timeout are not. The profile is encrypted locally with Argon2id and AES-GCM before it is written to `chrome.storage.sync`. **Turn off** removes the synced copy. WebDAV credentials restored on a new computer are saved encrypted in that browser profile after unlock. A local key file still has to be selected on the new computer.
+Only the WebDAV URL, Vault path, WebDAV user, and password are included. The master password, local key file, language, and idle timeout are not. The profile is encrypted locally with Argon2id and AES-GCM before it is written to `chrome.storage.sync`. **Turn off** removes the synced copy. WebDAV credentials restored on a new computer are saved encrypted in that browser profile after unlock. A local key file still has to be selected on the new computer.
 
 Chrome Sync follows the extension ID, so use the Chrome Web Store build (or another build with the same ID) on both computers. Quick Unlock cannot derive the sync key; the first upload and a new-computer restore need the full master password.
 

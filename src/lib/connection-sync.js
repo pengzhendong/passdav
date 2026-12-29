@@ -226,8 +226,7 @@ export function normalizeConnectionProfile(profile = {}) {
   const kdbxPath = requiredField(profile.kdbxPath, 'Vault path');
   const webdavUser = requiredField(profile.webdavUser, 'WebDAV user');
   const webdavPass = requiredField(profile.webdavPass, 'WebDAV password', { trim: false });
-  const keyfilePath = optionalField(profile.keyfilePath, 'Keyfile path');
-  return { url, kdbxPath, webdavUser, webdavPass, keyfilePath };
+  return { url, kdbxPath, webdavUser, webdavPass };
 }
 
 export function wipeKey(material) {
@@ -287,14 +286,6 @@ function requiredField(value, label, { trim = true } = {}) {
   if (typeof value !== 'string') throw new Error(`${label} is required.`);
   const result = trim ? value.trim() : value;
   if (!result) throw new Error(`${label} is required.`);
-  if (result.length > MAX_FIELD_LENGTH) throw new Error(`${label} is too long.`);
-  return result;
-}
-
-function optionalField(value, label) {
-  if (value === undefined || value === null) return '';
-  if (typeof value !== 'string') throw new Error(`${label} is invalid.`);
-  const result = value.trim();
   if (result.length > MAX_FIELD_LENGTH) throw new Error(`${label} is too long.`);
   return result;
 }

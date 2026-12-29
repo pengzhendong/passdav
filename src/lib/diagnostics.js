@@ -16,7 +16,6 @@ export function buildRedactedDiagnostics({
       configured: Boolean(config.url && config.kdbxPath),
       protocol: safeProtocol(config.url),
       vaultPathConfigured: Boolean(config.kdbxPath),
-      remoteKeyFileConfigured: Boolean(config.keyfilePath),
       webdavCredentialsConfigured: Boolean(hasWebdavAuth),
       webdavPermissionGranted: Boolean(hasWebdavPermission),
     },

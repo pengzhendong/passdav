@@ -83,9 +83,6 @@ export function createVaultWriteController({
       const cfg = await cred.getConfig();
       vaultSession.setIdleTimeout(cfg.idleTimeoutSec);
       if (!cfg.url || !cfg.kdbxPath) throw new Error('Save the WebDAV Base URL and Vault path first');
-      if (cfg.keyfilePath) {
-        throw new Error('Creating a database in PassDav currently requires Keyfile path to be empty');
-      }
       const auth = await cred.getWebdavAuth();
       if (!auth) throw new Error('Save the WebDAV username and password first');
       const fullUrl = joinUrl(cfg.url, cfg.kdbxPath);
@@ -150,10 +147,7 @@ export function createVaultWriteController({
       await markActivity();
       const cfg = await cred.getConfig();
       const expected = msg.expectedConfig;
-      if (expected && (
-        joinUrl(expected.url, expected.kdbxPath) !== joinUrl(cfg.url, cfg.kdbxPath)
-        || expected.keyfilePath !== String(cfg.keyfilePath || '').replace(/^\/+/, '')
-      )) {
+      if (expected && joinUrl(expected.url, expected.kdbxPath) !== joinUrl(cfg.url, cfg.kdbxPath)) {
         throw new Error('The Vault connection changed. Reload settings before applying database protection.');
       }
       const auth = await cred.getWebdavAuth();
@@ -178,10 +172,6 @@ export function createVaultWriteController({
       try {
         if (currentKeyFileBase64) {
           currentKeyFile = decodeLocalKeyFileBase64(currentKeyFileBase64);
-        } else if (!vaultWasLoaded && cfg.keyfilePath) {
-          const remoteKeyFile = await fetchKdbx(joinUrl(cfg.url, cfg.keyfilePath), auth);
-          if (!remoteKeyFile.buffer) throw new Error('WebDAV did not return the configured current key file');
-          currentKeyFile = remoteKeyFile.buffer;
         }
         if (addsKeyFile) newKeyFile = decodeLocalKeyFileBase64(keyFileBase64);
         prepared = await runArgon2Operation(() =>
