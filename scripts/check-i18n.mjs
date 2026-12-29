@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { hasTranslation } from '../src/lib/i18n.js';
 
-const sourceFiles = listFiles('*.js');
-const htmlFiles = listFiles('*.html');
+const sourceFiles = listFiles(['.js', '.jsx']);
+const htmlFiles = listFiles(['.html']);
 const keys = new Map();
 
 for (const file of sourceFiles) {
@@ -32,8 +32,7 @@ if (missing.length) {
   console.log(`i18n coverage OK: ${keys.size} UI strings have Chinese translations`);
 }
 
-function listFiles(pattern) {
-  const extension = pattern.slice(1);
+function listFiles(extensions) {
   const files = [];
   visit('src');
   return files;
@@ -42,7 +41,7 @@ function listFiles(pattern) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) visit(path);
-      else if (entry.isFile() && extname(entry.name) === extension) files.push(path);
+      else if (entry.isFile() && extensions.includes(extname(entry.name))) files.push(path);
     }
   }
 }

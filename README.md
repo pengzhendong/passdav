@@ -139,7 +139,7 @@ The main components are:
 | `src/content/` | Field detection, inline UI, page-bound filling, and save prompts |
 | `src/popup/` | Unlocking, site-aware account list, search, copy, and password generator |
 | `src/editor/` | Entry, TOTP, custom attribute, attachment, history, and metadata editing |
-| `src/options/` | WebDAV settings, security, backups, recycle bin, database creation, and health report |
+| `src/options/` | React + Mantine settings UI for WebDAV, security, backups, recycle bin, database creation, and health report |
 | `src/lib/` | KDBX, WebDAV, cache, matching, cryptography adapters, and shared policies |
 
 ## Releases

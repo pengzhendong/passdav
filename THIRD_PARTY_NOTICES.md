@@ -19,3 +19,11 @@ Some popup action glyphs are derived from Fork Awesome / Font Awesome icon shape
 - Icon license: CC BY 3.0
 
 No upstream project endorses PassDav.
+
+## React and Mantine
+
+PassDav's settings page uses React, React DOM, Mantine Core, and Mantine Hooks.
+
+- React and React DOM: MIT License, copyright Meta Platforms, Inc. and affiliates
+- Mantine: MIT License, copyright Mantine
+- Bundled transitive dependencies include `@floating-ui/react`, `react-number-format`, `react-remove-scroll`, `clsx`, and `type-fest` under their respective MIT licenses

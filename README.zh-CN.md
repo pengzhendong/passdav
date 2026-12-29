@@ -139,7 +139,7 @@ npm run package   # 生成安装包、对应源码包和 SHA-256 校验值
 | `src/content/` | 输入框检测、页面内界面、受限填充和保存提示 |
 | `src/popup/` | 解锁、站点账号、搜索、复制和密码生成器 |
 | `src/editor/` | 条目、TOTP、自定义属性、附件、历史记录和元数据编辑 |
-| `src/options/` | WebDAV、安全、备份、回收站、创建数据库和健康报告 |
+| `src/options/` | 使用 React + Mantine 的 WebDAV、安全、备份、回收站、创建数据库和健康报告设置页 |
 | `src/lib/` | KDBX、WebDAV、缓存、匹配、密码学适配和共享策略 |
 
 ## 发布版本
