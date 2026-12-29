@@ -5,6 +5,7 @@ import {
   Button,
   Container,
   Group,
+  Modal,
   NativeSelect,
   NumberInput,
   Paper,
@@ -42,12 +43,12 @@ import { createRuntimeMessenger, STALE_WORKER_MESSAGE } from '../lib/runtime-mes
 
 const send = createRuntimeMessenger({ staleWorkerMessage: STALE_WORKER_MESSAGE });
 const TABS = [
-  { value: 'settings', label: 'Cloud connection' },
-  { value: 'security', label: 'Unlock and security' },
-  { value: 'create', label: 'Create database' },
-  { value: 'recycle', label: 'Recycle bin' },
-  { value: 'backups', label: 'Backups' },
-  { value: 'health', label: 'Health' },
+  { value: 'settings', label: 'Cloud connection', description: 'Configure the vault connection and unlock behavior.' },
+  { value: 'security', label: 'Unlock and security', description: 'Manage unlock behavior, key files, and database protection.' },
+  { value: 'create', label: 'Create database', description: 'Creates only when the remote file does not exist' },
+  { value: 'recycle', label: 'Recycle bin', description: 'View and restore deleted entries' },
+  { value: 'backups', label: 'Backups', description: 'Five recent local snapshots from before a write' },
+  { value: 'health', label: 'Health', description: 'Scans only the unlocked local Vault' },
 ];
 const SETTINGS_FIELDS = {
   connection: ['url', 'kdbxPath', 'webdavUser', 'credentialStorage'],
@@ -123,6 +124,65 @@ function readInitialTab() {
   return TABS.some((tab) => tab.value === requested) ? requested : 'settings';
 }
 
+function TabIcon({ name }) {
+  const common = {
+    viewBox: '0 0 24 24',
+    width: 18,
+    height: 18,
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.7,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+  };
+  if (name === 'settings') {
+    return (
+      <svg {...common}>
+        <path d="M20 17.5A4.5 4.5 0 0 0 17.5 9h-.6A7 7 0 0 0 4.3 11.4 5 5 0 0 0 6 21h12a4 4 0 0 0 2-3.5Z" />
+        <path d="m9 15 2 2 4-4" />
+      </svg>
+    );
+  }
+  if (name === 'security') {
+    return (
+      <svg {...common}>
+        <path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z" />
+        <path d="m9.2 12.2 2 2 3.8-4" />
+      </svg>
+    );
+  }
+  if (name === 'create') {
+    return (
+      <svg {...common}>
+        <rect x="4" y="4" width="16" height="16" rx="4" />
+        <path d="M12 8v8M8 12h8" />
+      </svg>
+    );
+  }
+  if (name === 'recycle') {
+    return (
+      <svg {...common}>
+        <path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5" />
+      </svg>
+    );
+  }
+  if (name === 'backups') {
+    return (
+      <svg {...common}>
+        <ellipse cx="12" cy="6" rx="7" ry="3" />
+        <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M20.8 5.8a5.4 5.4 0 0 0-7.6 0L12 7l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6L12 22l8.8-8.6a5.4 5.4 0 0 0 0-7.6Z" />
+      <path d="M4 12h4l2-4 3 8 2-4h5" />
+    </svg>
+  );
+}
+
 export default function OptionsApp() {
   const [form, setForm] = useState(DEFAULT_FORM);
   const [wdPass, setWdPass] = useState('');
@@ -146,6 +206,7 @@ export default function OptionsApp() {
   const [healthReport, setHealthReport] = useState(null);
   const [backups, setBackups] = useState([]);
   const [recycle, setRecycle] = useState(EMPTY_RECYCLE);
+  const [confirmRequest, setConfirmRequest] = useState(null);
 
   const [focusUnlockKeyFile] = useState(
     () => new URLSearchParams(window.location.search).has('unlock-keyfile'),
@@ -156,6 +217,7 @@ export default function OptionsApp() {
   const chooseUnlockKeyFileRef = useRef(null);
   const newKeyFileInputRef = useRef(null);
   const focusUnlockDone = useRef(false);
+  const confirmResolver = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -217,6 +279,10 @@ export default function OptionsApp() {
 
   useEffect(() => () => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
+    if (confirmResolver.current) {
+      confirmResolver.current(false);
+      confirmResolver.current = null;
+    }
   }, []);
 
   const hasPendingVaultChange = Boolean(generatedKeyFile || newPassword || confirmPassword);
@@ -244,6 +310,24 @@ export default function OptionsApp() {
         toastTimer.current = null;
       }, timeout);
     }
+  }
+
+  function askConfirm(message) {
+    if (confirmResolver.current) {
+      confirmResolver.current(false);
+      confirmResolver.current = null;
+    }
+    return new Promise((resolve) => {
+      confirmResolver.current = resolve;
+      setConfirmRequest({ message });
+    });
+  }
+
+  function closeConfirm(accepted) {
+    const resolve = confirmResolver.current;
+    confirmResolver.current = null;
+    setConfirmRequest(null);
+    resolve?.(accepted);
   }
 
   function setBusyKey(key, value) {
@@ -324,8 +408,8 @@ export default function OptionsApp() {
   function handleTabKeyDown(event, value) {
     const current = TABS.findIndex((tab) => tab.value === value);
     let next = null;
-    if (event.key === 'ArrowRight') next = (current + 1) % TABS.length;
-    else if (event.key === 'ArrowLeft') next = (current - 1 + TABS.length) % TABS.length;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % TABS.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + TABS.length) % TABS.length;
     else if (event.key === 'Home') next = 0;
     else if (event.key === 'End') next = TABS.length - 1;
     if (next === null) return;
@@ -490,7 +574,7 @@ export default function OptionsApp() {
       show('Save the connection first, then turn on Chrome Sync.', 'error', 7000);
       return;
     }
-    if (!window.confirm(tr('Chrome Sync will store this encrypted profile in your Google account: WebDAV URL, Vault path, username, password, and remote key-file path. Your Vault master password and local key file are not uploaded. Continue?'))) {
+    if (!(await askConfirm(tr('Chrome Sync will store this encrypted profile in your Google account: WebDAV URL, Vault path, username, password, and remote key-file path. Your Vault master password and local key file are not uploaded. Continue?')))) {
       return;
     }
     setBusyKey('sync', true);
@@ -516,7 +600,7 @@ export default function OptionsApp() {
 
   async function disableConnectionSync() {
     if (busy.sync) return;
-    if (!window.confirm(tr('Turn off Chrome Sync and remove the encrypted connection profile from Chrome Sync?'))) return;
+    if (!(await askConfirm(tr('Turn off Chrome Sync and remove the encrypted connection profile from Chrome Sync?')))) return;
     setBusyKey('sync', true);
     try {
       const res = await send(MSG.SET_CONNECTION_SYNC, { enabled: false });
@@ -695,7 +779,7 @@ export default function OptionsApp() {
         return;
       }
       if (!credentialChange) return;
-      if (credentialChange.keyFileBase64 && !window.confirm(tr('I have a backup of the new key file. Add or replace the Vault key file now? The database will no longer open without it.'))) {
+      if (credentialChange.keyFileBase64 && !(await askConfirm(tr('I have a backup of the new key file. Add or replace the Vault key file now? The database will no longer open without it.')))) {
         return;
       }
       await changeVaultCredentials(credentialChange);
@@ -866,12 +950,12 @@ export default function OptionsApp() {
           `passdav-backup-${new Date(saved.savedAt).toISOString().replace(/[:.]/g, '-')}.kdbx`,
         );
       } else if (action === 'restore') {
-        if (!window.confirm(tr('Replace the current WebDAV Vault with this encrypted backup? PassDav will preserve the current encrypted version as another backup and then lock.'))) return;
+        if (!(await askConfirm(tr('Replace the current WebDAV Vault with this encrypted backup? PassDav will preserve the current encrypted version as another backup and then lock.')))) return;
         const res = await send(MSG.RESTORE_BACKUP, { backupId: backup.id });
         if (!res?.ok) throw new Error(res?.error || 'Restore failed');
         show('Backup restored. The Vault was locked; unlock it again to verify.', 'success', 7000);
       } else if (action === 'delete') {
-        if (!window.confirm(tr('Delete this local encrypted backup?'))) return;
+        if (!(await askConfirm(tr('Delete this local encrypted backup?')))) return;
         await deleteVaultBackup(backup.id);
         show('Backup deleted.');
       }
@@ -1011,52 +1095,74 @@ export default function OptionsApp() {
   const generatedStatus = generatedKeyFile
     ? tr('Ready to add: {name}', { name: generatedKeyFile.name })
     : tr('Add or replace');
+  const activeTabDef = TABS.find((tab) => tab.value === activeTab) || TABS[0];
+  const logoUrl = typeof chrome !== 'undefined' && chrome.runtime?.getURL
+    ? chrome.runtime.getURL('icons/128.png')
+    : '/icons/128.png';
 
   return (
-    <Container component="main" size={760} px={20} py={28} className="options-page">
-      <Group justify="space-between" align="flex-end" gap="md" className="settings-header">
-        <Box>
-          <Title order={1} fz={22} lh={1.2}>{tr('PassDav settings')}</Title>
-          <Text size="xs" c="dimmed" mt={5}>{tr('Configure the vault connection and unlock behavior.')}</Text>
-        </Box>
-        <NativeSelect
-          id="language"
-          aria-label={tr('Language')}
-          title={tr('Language')}
-          data={[
-            { value: 'zh-CN', label: '中文' },
-            { value: 'en', label: 'English' },
-          ]}
-          value={language}
-          onChange={changeLanguage}
-          disabled={languageBusy || !configLoaded}
-          size="xs"
-          w={112}
-          className="language-select"
-        />
-      </Group>
-
-      <Paper withBorder radius="lg" shadow="sm" className="settings-panel">
-        <nav className="settings-tabs" role="tablist" aria-label={tr('PassDav settings sections')}>
-          {TABS.map((tab) => (
-            <button
-              key={tab.value}
-              ref={(element) => { tabRefs.current[tab.value] = element; }}
-              id={`tab-${tab.value}`}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab.value}
-              aria-controls={`panel-${tab.value}`}
-              tabIndex={activeTab === tab.value ? 0 : -1}
-              className={`settings-tab${activeTab === tab.value ? ' is-active' : ''}`}
-              onClick={() => selectTab(tab.value)}
-              onKeyDown={(event) => handleTabKeyDown(event, tab.value)}
+    <Box component="main" className="options-page">
+      <Container size={1060} px={24} py={32} className="options-container">
+        <div className="settings-shell">
+          <Paper component="aside" withBorder radius="xl" shadow="sm" className="settings-sidebar">
+            <div className="sidebar-brand">
+              <img src={logoUrl} alt="" aria-hidden="true" className="sidebar-logo" />
+              <Box>
+                <Title order={2} fz={22} fw={700}>PassDav</Title>
+                <Text size="xs" c="dimmed">{tr('Settings')}</Text>
+              </Box>
+            </div>
+            <nav
+              className="settings-nav"
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label={tr('PassDav settings sections')}
             >
-              {tr(tab.label)}
-            </button>
-          ))}
-        </nav>
+              {TABS.map((tab) => (
+                <button
+                  key={tab.value}
+                  ref={(element) => { tabRefs.current[tab.value] = element; }}
+                  id={`tab-${tab.value}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.value}
+                  aria-controls={`panel-${tab.value}`}
+                  tabIndex={activeTab === tab.value ? 0 : -1}
+                  className={`settings-nav-item${activeTab === tab.value ? ' is-active' : ''}`}
+                  onClick={() => selectTab(tab.value)}
+                  onKeyDown={(event) => handleTabKeyDown(event, tab.value)}
+                >
+                  <span className="settings-nav-icon"><TabIcon name={tab.value} /></span>
+                  <span>{tr(tab.label)}</span>
+                </button>
+              ))}
+            </nav>
+          </Paper>
 
+          <div className="settings-content">
+            <Group justify="space-between" align="center" wrap="wrap" gap="sm" className="settings-content-header">
+              <Box>
+                <Title order={1} fz={28} fw={700}>{tr(activeTabDef.label)}</Title>
+                <Text size="sm" c="dimmed" mt={4}>{tr(activeTabDef.description)}</Text>
+              </Box>
+              <NativeSelect
+                id="language"
+                aria-label={tr('Language')}
+                title={tr('Language')}
+                data={[
+                  { value: 'zh-CN', label: '中文' },
+                  { value: 'en', label: 'English' },
+                ]}
+                value={language}
+                onChange={changeLanguage}
+                disabled={languageBusy || !configLoaded}
+                size="xs"
+                w={112}
+                className="language-select"
+              />
+            </Group>
+
+            <Paper withBorder radius="xl" shadow="sm" className="settings-panel">
         <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden={activeTab !== 'settings'}>
           <form
             id="connection-form"
@@ -1425,10 +1531,6 @@ export default function OptionsApp() {
         <div id="panel-create" role="tabpanel" aria-labelledby="tab-create" hidden={activeTab !== 'create'}>
           <Box className="panel-body">
             <Stack gap="md">
-              <Box>
-                <Text fw={600} size="sm">{tr('Create a new database')}</Text>
-                <Text size="xs" c="dimmed">{tr('Creates only when the remote file does not exist')}</Text>
-              </Box>
               <Text size="xs" c="dimmed">
                 {tr('PassDav saves the details under Cloud connection before creating the database. It will never overwrite an existing file. New databases use KDBX 4 with Argon2id (64 MB, 3 rounds, parallelism 2).')}
               </Text>
@@ -1484,10 +1586,6 @@ export default function OptionsApp() {
         <div id="panel-recycle" role="tabpanel" aria-labelledby="tab-recycle" hidden={activeTab !== 'recycle'}>
           <Box className="panel-body">
             <Stack gap="md">
-              <Box>
-                <Text fw={600} size="sm">{tr('Recycle bin')}</Text>
-                <Text size="xs" c="dimmed">{tr('View and restore deleted entries')}</Text>
-              </Box>
               <Text size="xs" c="dimmed">
                 {tr('Deleting an entry moves it here. Unlock PassDav before viewing or restoring deleted entries.')}
               </Text>
@@ -1499,10 +1597,6 @@ export default function OptionsApp() {
         <div id="panel-backups" role="tabpanel" aria-labelledby="tab-backups" hidden={activeTab !== 'backups'}>
           <Box className="panel-body">
             <Stack gap="md">
-              <Box>
-                <Text fw={600} size="sm">{tr('Encrypted backups')}</Text>
-                <Text size="xs" c="dimmed">{tr('Five recent local snapshots from before a write')}</Text>
-              </Box>
               <Text size="xs" c="dimmed">
                 {tr('Backups are complete encrypted KDBX files stored locally in this browser profile. Download them at any time, or restore one with an ETag-protected WebDAV write.')}
               </Text>
@@ -1514,10 +1608,6 @@ export default function OptionsApp() {
         <div id="panel-health" role="tabpanel" aria-labelledby="tab-health" hidden={activeTab !== 'health'}>
           <Box className="panel-body">
             <Stack gap="md">
-              <Box>
-                <Text fw={600} size="sm">{tr('Offline password health')}</Text>
-                <Text size="xs" c="dimmed">{tr('Scans only the unlocked local Vault')}</Text>
-              </Box>
               <Text size="xs" c="dimmed">
                 {tr('Checks missing, weak, reused, and expired passwords without contacting any external service. Password values never leave the trusted service worker.')}
               </Text>
@@ -1536,7 +1626,9 @@ export default function OptionsApp() {
             </Button>
           </Group>
         </div>
-      </Paper>
+            </Paper>
+          </div>
+        </div>
 
       {toast && (
         <div
@@ -1548,6 +1640,24 @@ export default function OptionsApp() {
           {tr(toast.text)}
         </div>
       )}
+      <Modal
+        opened={Boolean(confirmRequest)}
+        onClose={() => closeConfirm(false)}
+        title={tr('Confirm')}
+        centered
+        radius="lg"
+      >
+        <Text size="sm">{confirmRequest?.message || ''}</Text>
+        <Group justify="flex-end" gap="sm" mt="lg">
+          <Button variant="default" size="sm" onClick={() => closeConfirm(false)}>
+            {tr('Cancel')}
+          </Button>
+          <Button size="sm" onClick={() => closeConfirm(true)}>
+            {tr('Continue')}
+          </Button>
+        </Group>
+      </Modal>
     </Container>
+    </Box>
   );
 }

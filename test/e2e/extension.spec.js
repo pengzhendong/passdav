@@ -583,8 +583,9 @@ test('restores an encrypted connection profile from Chrome Sync on a fresh profi
     await expect(popupA.locator('#unlocked-view')).toBeVisible();
 
     await expect(optionsA.locator('#enable-connection-sync')).toBeEnabled();
-    optionsA.once('dialog', (dialog) => dialog.accept());
     await optionsA.locator('#enable-connection-sync').click();
+    await expect(optionsA.getByRole('dialog')).toBeVisible();
+    await optionsA.getByRole('button', { name: '继续' }).click();
     await expect(optionsA.locator('#connection-sync-badge')).toHaveText('已开启');
     await expect(optionsA.locator('#connection-sync-status')).toContainText('上次同步：');
     const syncState = (await sendExtensionMessage(optionsA, { type: 'get-connection-sync-status' })).data;

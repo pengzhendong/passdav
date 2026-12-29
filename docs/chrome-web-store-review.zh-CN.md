@@ -60,8 +60,7 @@ KDBX master password: ...
 ### 5. 商店素材和资料
 
 - 商店截图必须至少 1 张，推荐 5 张；格式要求为 **1280×800 或 640×400**、全出血、无圆角、无 padding 的 PNG/JPEG。
-- 当前 `passdav-chrome-sync-settings.png` 和 `passdav-chrome-sync-restore.png` 适合给你看效果/做文档，但不是商店尺寸，不能直接上传为商店截图。
-- 已额外生成一张 1280×800、全出血的候选图 `passdav-store-1280x800.png`（位于工作区 `passdav-sync-preview/`）。提交前确认它对应最终 UI，最好再补 1–2 张解锁后的条目/填充界面截图。
+- 商店截图必须在最终 UI 定稿后重新生成，不能沿用旧版设置页或旧弹窗的图片。建议提供设置页、解锁后的条目页和填充/Chrome 同步恢复界面截图。
 - 商店中文/英文描述必须准确、完整，不要声称已通过独立安全审计；建议保留 “early release / not independently security audited” 的说明。
 - 发布者显示名目前是 `zhendongpeng@gmail.com`，建议改成真实姓名或品牌名。联系邮箱和交易者声明已经完成。
 
