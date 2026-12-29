@@ -181,7 +181,7 @@ body {
 }
 
 .sync-card {
-  background: linear-gradient(180deg, #fbfdfc 0%, #f5faf7 100%);
+  background: #fff;
 }
 
 .sync-card-header {
@@ -190,6 +190,10 @@ body {
 
 .sync-card-body {
   padding-top: 10px;
+}
+
+.sync-card-compact .sync-card-header {
+  padding-bottom: 16px;
 }
 
 .sync-card-title-row {

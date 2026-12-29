@@ -111,6 +111,7 @@ const ZH = Object.freeze({
   'Enable Chrome Sync': '开启 Chrome 同步',
   'Turn off': '关闭同步',
   'Syncs the WebDAV URL, Vault path, username, password, and remote key-file path through Chrome Sync. The profile is encrypted locally with your Vault master password before upload; the master password and local key file never leave this device.': '通过 Chrome 同步 WebDAV 地址、密码库路径、用户名、密码和远端密钥文件路径；上传前会先用密码库主密码在本机加密，主密码和本地密钥文件不会离开本机。',
+  'Syncs your WebDAV connection details through Chrome Sync. The profile is encrypted locally with your Vault master password; the master password and local key file never leave this device.': '通过 Chrome Sync 同步 WebDAV 连接信息。配置在上传前使用密码库主密码在本机加密；主密码和本地密钥文件不会离开本机。',
   'Chrome Sync will store this encrypted profile in your Google account: WebDAV URL, Vault path, username, password, and remote key-file path. Your Vault master password and local key file are not uploaded. Continue?': 'Chrome 同步会把这份加密配置保存到你的 Google 账号：WebDAV 地址、密码库路径、用户名、密码和远端密钥文件路径。密码库主密码和本地密钥文件不会上传。继续吗？',
   'Unable to read Chrome Sync status.': '无法读取 Chrome 同步状态。',
   'Save a WebDAV connection first.': '请先保存 WebDAV 连接。',

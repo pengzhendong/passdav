@@ -1157,6 +1157,12 @@ export default function OptionsApp() {
   }
 
   const syncEnabled = Boolean(connectionSyncStatus?.enabled);
+  const syncStatusNote = connectionSyncNote(connectionSyncStatus);
+  const showSyncStatus = !connectionSyncStatus
+    || connectionSyncStatus.enabled
+    || !connectionSyncStatus.configured
+    || connectionSyncStatus.hasProfile
+    || Boolean(connectionSyncStatus.error);
   const rememberedStatus = !supportsFileHandles
     ? tr('Not supported by this browser')
     : rememberedKeyFileError
@@ -1324,7 +1330,7 @@ export default function OptionsApp() {
               </Stack>
             </SettingsCard>
 
-            <section className="settings-card sync-card">
+            <section className={`settings-card sync-card${showSyncStatus ? '' : ' sync-card-compact'}`}>
               <div className="settings-card-header sync-card-header">
                 <div className="settings-card-heading">
                   <div className="sync-card-title-row">
@@ -1365,20 +1371,22 @@ export default function OptionsApp() {
                     )}
                   </div>
                   <Text size="xs" c="dimmed" mt={4}>
-                    {tr('Syncs the WebDAV URL, Vault path, username, password, and remote key-file path through Chrome Sync. The profile is encrypted locally with your Vault master password before upload; the master password and local key file never leave this device.')}
+                    {tr('Syncs your WebDAV connection details through Chrome Sync. The profile is encrypted locally with your Vault master password; the master password and local key file never leave this device.')}
                   </Text>
                 </div>
               </div>
-              <div className="settings-card-body sync-card-body">
-                <Text
-                  id="connection-sync-status"
-                  size="xs"
-                  c={connectionSyncStatus?.error ? 'orange' : 'dimmed'}
-                  className="sync-status"
-                >
-                  {connectionSyncNote(connectionSyncStatus)}
-                </Text>
-              </div>
+              {showSyncStatus && (
+                <div className="settings-card-body sync-card-body">
+                  <Text
+                    id="connection-sync-status"
+                    size="xs"
+                    c={connectionSyncStatus?.error ? 'orange' : 'dimmed'}
+                    className="sync-status"
+                  >
+                    {syncStatusNote}
+                  </Text>
+                </div>
+              )}
             </section>
           </form>
         </div>
