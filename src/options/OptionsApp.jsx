@@ -50,6 +50,10 @@ const TABS = [
   { value: 'backups', label: 'Backups' },
   { value: 'health', label: 'Health' },
 ];
+const ALIGNED_FIELD_STYLES = {
+  root: { alignSelf: 'stretch', display: 'flex', flexDirection: 'column' },
+  wrapper: { marginTop: 'auto' },
+};
 const SETTINGS_FIELDS = {
   connection: ['url', 'kdbxPath', 'webdavUser', 'credentialStorage'],
   unlock: ['idleTimeoutSec'],
@@ -1180,6 +1184,7 @@ export default function OptionsApp() {
                     disabled={!configLoaded}
                     size="sm"
                     autoComplete="off"
+                    styles={ALIGNED_FIELD_STYLES}
                   />
                   <TextInput
                     id="kdbxPath"
@@ -1191,6 +1196,7 @@ export default function OptionsApp() {
                     disabled={!configLoaded}
                     size="sm"
                     autoComplete="off"
+                    styles={ALIGNED_FIELD_STYLES}
                   />
                   <TextInput
                     id="wd-user"
@@ -1200,6 +1206,7 @@ export default function OptionsApp() {
                     disabled={!configLoaded}
                     size="sm"
                     autoComplete="off"
+                    styles={ALIGNED_FIELD_STYLES}
                   />
                   <PasswordInput
                     id="wd-pass"
@@ -1211,6 +1218,7 @@ export default function OptionsApp() {
                     size="sm"
                     autoComplete="off"
                     visibilityToggleButtonProps={{ 'aria-label': tr('Show password') }}
+                    styles={ALIGNED_FIELD_STYLES}
                   />
                 </SimpleGrid>
 
