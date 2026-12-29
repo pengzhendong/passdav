@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PassDav review demo</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #173d2d;
+        background: #eef8f1;
+      }
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        place-items: center;
+        background: linear-gradient(145deg, #f9fdfb, #e2f3e8);
+      }
+      main {
+        width: min(420px, calc(100% - 32px));
+        padding: 32px;
+        border: 1px solid #d2e6d8;
+        border-radius: 20px;
+        background: #fff;
+        box-shadow: 0 20px 60px rgb(23 61 45 / 12%);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 22px;
+      }
+      header svg {
+        width: 44px;
+        height: 44px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 25px;
+        letter-spacing: -0.02em;
+      }
+      p {
+        margin: 0 0 22px;
+        color: #526b60;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      label {
+        display: grid;
+        gap: 7px;
+        margin: 16px 0;
+        font-size: 14px;
+        font-weight: 650;
+      }
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        height: 42px;
+        padding: 0 12px;
+        border: 1px solid #bfd7c8;
+        border-radius: 9px;
+        font: inherit;
+        font-weight: 400;
+      }
+      input:focus {
+        outline: 2px solid #bfe5cd;
+        outline-offset: 1px;
+        border-color: #27865d;
+      }
+      button {
+        width: 100%;
+        height: 44px;
+        margin-top: 8px;
+        border: 0;
+        border-radius: 10px;
+        color: #fff;
+        background: #176c4b;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      #status {
+        min-height: 22px;
+        margin-top: 16px;
+        color: #176c4b;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      small {
+        display: block;
+        margin-top: 22px;
+        color: #6f8579;
+        font-size: 12px;
+        line-height: 1.55;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" aria-hidden="true">
+          <defs>
+            <linearGradient id="shield" x1="35" y1="21" x2="94" y2="104" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#6EE7B7"/>
+              <stop offset="0.52" stop-color="#10B981"/>
+              <stop offset="1" stop-color="#047857"/>
+            </linearGradient>
+            <linearGradient id="lock" x1="42" y1="57" x2="84" y2="94" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#FFFFFF"/>
+              <stop offset="1" stop-color="#D1FAE5"/>
+            </linearGradient>
+          </defs>
+          <g transform="translate(64 64) scale(1.28) translate(-64 -64)">
+            <path d="M64 17 99 31v29c0 23-14.4 40.5-35 50-20.6-9.5-35-27-35-50V31z" fill="url(#shield)" stroke="#A7F3D0" stroke-opacity="0.7" stroke-width="2"/>
+            <path d="M64 22 94 34v26c0 19.5-11.6 34.7-30 44-18.4-9.3-30-24.5-30-44V34z" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="2"/>
+            <path d="M47 58V46a17 17 0 0 1 34 0v12" fill="none" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/>
+            <rect x="39" y="55" width="50" height="39" rx="11" fill="url(#lock)"/>
+            <circle cx="64" cy="70" r="6" fill="#172033"/>
+            <path d="M64 70v11" stroke="#172033" stroke-width="5" stroke-linecap="round"/>
+          </g>
+        </svg>
+        <h1>Review demo login</h1>
+      </header>
+      <p>This synthetic page is only for testing PassDav's credential filling. Nothing entered here is submitted or stored.</p>
+      <form id="demo-form">
+        <label>
+          Username
+          <input name="username" type="text" autocomplete="username" />
+        </label>
+        <label>
+          Password
+          <input name="password" type="password" autocomplete="current-password" />
+        </label>
+        <button type="submit">Sign in</button>
+        <div id="status" role="status" aria-live="polite"></div>
+      </form>
+      <small>Test steps: open PassDav, choose the entry named “PassDav review demo”, and use its fill action. The demo credentials are in the store reviewer notes.</small>
+    </main>
+    <script>
+      document.querySelector('#demo-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        document.querySelector('#status').textContent = 'Demo form submitted locally — no data was sent.';
+      });
+    </script>
+  </body>
+</html>
