@@ -39,7 +39,6 @@ const ZH = Object.freeze({
   'PassDav settings': 'PassDav 设置',
   'PassDav settings sections': 'PassDav 设置标签',
   'Configure the vault connection and unlock behavior.': '配置密码库连接和解锁方式。',
-  'Manage unlock behavior, key files, and database protection.': '管理解锁方式、密钥文件和数据库保护。',
   'Settings': '设置',
   'Cloud connection': '云端连接',
   'Unlock and security': '解锁与安全',

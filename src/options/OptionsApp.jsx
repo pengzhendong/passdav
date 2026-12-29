@@ -43,12 +43,12 @@ import { createRuntimeMessenger, STALE_WORKER_MESSAGE } from '../lib/runtime-mes
 
 const send = createRuntimeMessenger({ staleWorkerMessage: STALE_WORKER_MESSAGE });
 const TABS = [
-  { value: 'settings', label: 'Cloud connection', description: 'Configure the vault connection and unlock behavior.' },
-  { value: 'security', label: 'Unlock and security', description: 'Manage unlock behavior, key files, and database protection.' },
-  { value: 'create', label: 'Create database', description: 'Creates only when the remote file does not exist' },
-  { value: 'recycle', label: 'Recycle bin', description: 'View and restore deleted entries' },
-  { value: 'backups', label: 'Backups', description: 'Five recent local snapshots from before a write' },
-  { value: 'health', label: 'Health', description: 'Scans only the unlocked local Vault' },
+  { value: 'settings', label: 'Cloud connection' },
+  { value: 'security', label: 'Unlock and security' },
+  { value: 'create', label: 'Create database' },
+  { value: 'recycle', label: 'Recycle bin' },
+  { value: 'backups', label: 'Backups' },
+  { value: 'health', label: 'Health' },
 ];
 const SETTINGS_FIELDS = {
   connection: ['url', 'kdbxPath', 'webdavUser', 'credentialStorage'],
@@ -1095,7 +1095,6 @@ export default function OptionsApp() {
   const generatedStatus = generatedKeyFile
     ? tr('Ready to add: {name}', { name: generatedKeyFile.name })
     : tr('Add or replace');
-  const activeTabDef = TABS.find((tab) => tab.value === activeTab) || TABS[0];
   const logoUrl = typeof chrome !== 'undefined' && chrome.runtime?.getURL
     ? chrome.runtime.getURL('icons/128.png')
     : '/icons/128.png';
@@ -1140,11 +1139,7 @@ export default function OptionsApp() {
           </Paper>
 
           <div className="settings-content">
-            <Group justify="space-between" align="center" wrap="wrap" gap="sm" className="settings-content-header">
-              <Box>
-                <Title order={1} fz={28} fw={700}>{tr(activeTabDef.label)}</Title>
-                <Text size="sm" c="dimmed" mt={4}>{tr(activeTabDef.description)}</Text>
-              </Box>
+            <Group justify="flex-end" align="center" wrap="wrap" gap="sm" className="settings-content-header">
               <NativeSelect
                 id="language"
                 aria-label={tr('Language')}
