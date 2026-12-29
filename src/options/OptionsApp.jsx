@@ -1234,7 +1234,7 @@ export default function OptionsApp() {
                   </Text>
                 </div>
 
-                <Paper withBorder radius="md" p="md" className="sync-card">
+                <Paper withBorder radius="md" p="sm" className="sync-card">
                   <Group align="flex-start" wrap="nowrap" gap="sm">
                     <ThemeIcon variant="light" color="green" size={36} radius="md">
                       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1243,51 +1243,53 @@ export default function OptionsApp() {
                       </svg>
                     </ThemeIcon>
                     <Box style={{ flex: 1, minWidth: 0 }}>
-                      <Group gap="xs" align="center">
-                        <Text fw={650} size="sm">{tr('Chrome Sync')}</Text>
-                        <Badge
-                          id="connection-sync-badge"
-                          size="xs"
-                          variant="light"
-                          color={syncEnabled ? 'green' : 'gray'}
-                        >
-                          {tr(syncEnabled ? 'On' : 'Off')}
-                        </Badge>
+                      <Group justify="space-between" align="center" gap="sm" wrap="wrap">
+                        <Group gap="xs" align="center">
+                          <Text fw={650} size="sm">{tr('Chrome Sync')}</Text>
+                          <Badge
+                            id="connection-sync-badge"
+                            size="xs"
+                            variant="light"
+                            color={syncEnabled ? 'green' : 'gray'}
+                          >
+                            {tr(syncEnabled ? 'On' : 'Off')}
+                          </Badge>
+                        </Group>
+                        {syncEnabled ? (
+                          <Button
+                            id="disable-connection-sync"
+                            type="button"
+                            variant="default"
+                            size="xs"
+                            ml="auto"
+                            disabled={busy.sync}
+                            onClick={() => void disableConnectionSync()}
+                          >
+                            {tr('Turn off')}
+                          </Button>
+                        ) : (
+                          <Button
+                            id="enable-connection-sync"
+                            type="button"
+                            size="xs"
+                            ml="auto"
+                            disabled={busy.sync || !configLoaded || !connectionSyncStatus?.configured}
+                            onClick={() => void enableConnectionSync()}
+                          >
+                            {tr('Enable Chrome Sync')}
+                          </Button>
+                        )}
                       </Group>
                       <Text size="xs" c="dimmed" mt={4}>
                         {tr('Syncs the WebDAV URL, Vault path, username, password, and remote key-file path through Chrome Sync. The profile is encrypted locally with your Vault master password before upload; the master password and local key file never leave this device.')}
                       </Text>
                     </Box>
                   </Group>
-                  <Group justify="flex-end" gap="xs" mt="sm">
-                    {syncEnabled ? (
-                      <Button
-                        id="disable-connection-sync"
-                        type="button"
-                        variant="default"
-                        size="xs"
-                        disabled={busy.sync}
-                        onClick={() => void disableConnectionSync()}
-                      >
-                        {tr('Turn off')}
-                      </Button>
-                    ) : (
-                      <Button
-                        id="enable-connection-sync"
-                        type="button"
-                        size="xs"
-                        disabled={busy.sync || !configLoaded || !connectionSyncStatus?.configured}
-                        onClick={() => void enableConnectionSync()}
-                      >
-                        {tr('Enable Chrome Sync')}
-                      </Button>
-                    )}
-                  </Group>
                   <Text
                     id="connection-sync-status"
                     size="xs"
                     c={connectionSyncStatus?.error ? 'orange' : 'dimmed'}
-                    mt="xs"
+                    mt={6}
                     className="sync-status"
                   >
                     {connectionSyncNote(connectionSyncStatus)}
