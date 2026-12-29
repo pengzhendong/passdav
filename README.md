@@ -91,7 +91,7 @@ You can also create a new password-only KDBX 4 database from the **Create databa
 2. Under **Chrome Sync**, select **Enable Chrome Sync**. The encrypted profile is uploaded immediately when the Vault is unlocked, otherwise at the next full master-password unlock.
 3. On the new computer, sign in to Chrome with the same account and keep extension synchronization enabled. Open the PassDav popup and enter the Vault master password. PassDav decrypts the synced connection profile, restores the WebDAV connection, and unlocks the Vault.
 
-Only the WebDAV URL, Vault path, WebDAV user and password, and the remote key-file path are included. The master password, local key file, language, and idle timeout are not. The profile is encrypted locally with Argon2id and AES-GCM before it is written to `chrome.storage.sync`. **Turn off** removes the synced copy. WebDAV credentials restored on a new computer are saved in that browser profile. A local key file still has to be selected on the new computer.
+Only the WebDAV URL, Vault path, WebDAV user and password, and the remote key-file path are included. The master password, local key file, language, and idle timeout are not. The profile is encrypted locally with Argon2id and AES-GCM before it is written to `chrome.storage.sync`. **Turn off** removes the synced copy. WebDAV credentials restored on a new computer are saved encrypted in that browser profile after unlock. A local key file still has to be selected on the new computer.
 
 Chrome Sync follows the extension ID, so use the Chrome Web Store build (or another build with the same ID) on both computers. Quick Unlock cannot derive the sync key; the first upload and a new-computer restore need the full master password.
 
@@ -103,6 +103,7 @@ PassDav is designed to minimize how far secrets travel inside the extension:
 - The decrypted Vault and TOTP seeds stay in the extension service worker's memory.
 - Web pages never receive the whole Vault; a selected fill uses a short-lived capability bound to the tab, frame, page, and entry.
 - Quick Unlock stores only the successful Argon2 result in Chrome's in-memory `storage.session`, and clears it on lock, timeout, extension reload, or browser restart.
+- Persistent WebDAV credentials are stored in a master-password-derived encrypted profile instead of plaintext; after a Chrome restart the same master password unlocks the encrypted connection profile and the Vault in one step.
 - Local cache and backups contain encrypted KDBX bytes, not decrypted entries.
 - WebDAV writes require HTTPS and ETags. Failed writes discard dirty in-memory state instead of reporting a false success.
 - Remembered local key files use Chrome's revocable file handle; PassDav does not copy their contents into extension storage.

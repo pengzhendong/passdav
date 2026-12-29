@@ -39,8 +39,8 @@
                 <label><span>WebDAV user</span><input id="wd-user" type="text" autocomplete="off" /></label>
                 <label><span>WebDAV password</span><input id="wd-pass" type="password" autocomplete="off" /><small>Enter it when changing credentials; blank keeps the saved password.</small></label>
               </div>
-              <label><span>Save WebDAV credentials</span><select id="credentialStorage"><option value="local">Persist in this browser profile (default)</option><option value="session">This browser session</option></select></label>
-              <p class="hint">Session credentials are cleared when Chrome exits or the extension reloads.</p>
+              <label><span>Save WebDAV credentials</span><select id="credentialStorage"><option value="local">Persist (encrypted after unlock)</option><option value="session">This browser session</option></select></label>
+              <p class="hint">Persistent credentials are encrypted with the Vault master password after the first successful unlock. Session credentials are cleared when Chrome exits or the extension reloads.</p>
               <section class="connection-sync-card" aria-labelledby="connection-sync-title">
                 <div class="connection-sync-main">
                   <span class="connection-sync-icon" aria-hidden="true">

@@ -625,6 +625,65 @@ test('restores an encrypted connection profile from Chrome Sync on a fresh profi
   }
 });
 
+test('encrypts saved WebDAV credentials locally and survives a full Chrome restart', async () => {
+  test.setTimeout(120_000);
+  const profile = await mkdtemp(resolve(tmpdir(), 'passdav-local-'));
+  let first;
+  let second;
+  try {
+    first = await launchExtensionContext(profile);
+    const popupUrl = `chrome-extension://${first.extensionId}/src/popup/popup.html`;
+    const optionsUrl = `chrome-extension://${first.extensionId}/src/options/options.html#settings`;
+    const optionsPage = await first.context.newPage();
+    await optionsPage.goto(optionsUrl);
+    await optionsPage.locator('#url').fill(baseUrl);
+    await optionsPage.locator('#kdbxPath').fill('vault.kdbx');
+    await optionsPage.locator('#wd-user').fill('e2e');
+    await optionsPage.locator('#wd-pass').fill('e2e');
+    await optionsPage.getByRole('button', { name: '保存连接' }).click();
+    await expect(optionsPage.locator('#msg')).toHaveText('连接已保存，密码库已准备好，可以解锁。');
+
+    const popup = await first.context.newPage();
+    await popup.goto(popupUrl);
+    await expect(popup.locator('#unlock-form')).toBeVisible();
+    await popup.locator('#kdbx-pass').fill(MASTER_PASSWORD);
+    await popup.locator('#unlock-submit').click();
+    await expect(popup.locator('#unlocked-view')).toBeVisible();
+    await expect.poll(() => popup.evaluate(async () => Boolean(
+      (await chrome.storage.local.get('passdav:local-connection'))['passdav:local-connection'],
+    ))).toBe(true);
+    const stored = await popup.evaluate(() => chrome.storage.local.get([
+      'passdav:local-connection',
+      'passdav:cred',
+    ]));
+    expect(stored['passdav:local-connection']).toBeTruthy();
+    expect(stored['passdav:cred']).toBeUndefined();
+    expect(JSON.stringify(stored['passdav:local-connection'])).not.toContain(baseUrl);
+    expect(JSON.stringify(stored['passdav:local-connection'])).not.toContain(MASTER_PASSWORD);
+    await first.context.close();
+    first = null;
+
+    second = await launchExtensionContext(profile);
+    const popupAfterRestart = await second.context.newPage();
+    await popupAfterRestart.goto(`chrome-extension://${second.extensionId}/src/popup/popup.html`);
+    await expect(popupAfterRestart.locator('#unlock-form')).toBeVisible();
+    await expect(popupAfterRestart.locator('#locked-notice')).toContainText('已保存的 WebDAV 凭据经过加密');
+    await expect(popupAfterRestart.locator('#unlock-submit')).toHaveText('解锁');
+    expect((await sendExtensionMessage(popupAfterRestart, { type: 'get-state' })).data)
+      .toMatchObject({ configured: true, hasWebdavAuth: false, hasRecoverableConnection: true });
+
+    await popupAfterRestart.locator('#kdbx-pass').fill(MASTER_PASSWORD);
+    await popupAfterRestart.locator('#unlock-submit').click();
+    await expect(popupAfterRestart.locator('#unlocked-view')).toBeVisible();
+    expect((await sendExtensionMessage(popupAfterRestart, { type: 'get-config' })).data.config)
+      .toMatchObject({ url: baseUrl, kdbxPath: 'vault.kdbx', credentialStorage: 'local' });
+  } finally {
+    await first?.context.close().catch(() => {});
+    await second?.context.close().catch(() => {});
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 async function launchExtensionContext(profile) {
   const context = await chromium.launchPersistentContext(profile, {
     headless: false,

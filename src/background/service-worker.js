@@ -1,5 +1,5 @@
 // PassDav service worker — message hub, vault fetch/decrypt, idle lock.
-import { MSG } from '../lib/messages.js';
+import { CREDENTIAL_STORAGE, MSG } from '../lib/messages.js';
 import * as store from '../lib/kdbx-store.js';
 import { assertSafeWebdavUrl, fetchKdbx } from '../lib/webdav.js';
 import * as cred from '../lib/credentials.js';
@@ -135,6 +135,13 @@ async function handle(msg, sender) {
       const cfg = await cred.getConfig();
       vaultSession.setIdleTimeout(cfg.idleTimeoutSec);
       const sessionState = vaultSession.snapshot(store.isLoaded());
+      const hasWebdavAuth = await cred.hasWebdavAuth();
+      const hasSyncedProfile = await connectionSync.hasConnectionProfile();
+      const hasLocalProfile = await connectionSync.hasLocalProfile();
+      const hasRecoverableConnection = !hasWebdavAuth && (
+        (cfg.credentialStorage !== CREDENTIAL_STORAGE.SESSION && hasLocalProfile)
+        || ((!cfg.url || !cfg.kdbxPath || cfg.connectionSync) && hasSyncedProfile)
+      );
       return {
         locked: !store.isLoaded(),
         configured: Boolean(cfg.url && cfg.kdbxPath),
@@ -142,9 +149,10 @@ async function handle(msg, sender) {
         strategy: cfg.strategy,
         idleTimeoutSec: cfg.idleTimeoutSec,
         language: cfg.language,
-        hasWebdavAuth: await cred.hasWebdavAuth(),
+        hasWebdavAuth,
         hasWebdavPermission: await hasWebdavPermission(cfg),
-        hasSyncedProfile: await connectionSync.hasConnectionProfile(),
+        hasSyncedProfile,
+        hasRecoverableConnection,
         quickUnlockAvailable: await hasArgon2Session(),
         readOnly: sessionState.readOnly,
         readOnlyReason: tr(sessionState.readOnlyReason),
@@ -207,20 +215,26 @@ async function handle(msg, sender) {
       requireExtensionUi(sender);
       if (msg.type === MSG.UNLOCK) {
         connectionSync.clearActiveKey();
-        await connectionSync.restoreBeforeUnlock(msg.password);
+        await connectionSync.prepareConnectionBeforeUnlock(msg.password);
       }
-      const result = await unlockVault(msg, {
-        clearFillCapabilities,
-        joinUrl,
-        markActivity,
-        notifyUnlockProgress,
-        persistQueue,
-        queueVaultWrite,
-        safeGetCachedVault,
-        safeSaveCachedVault,
-        setVaultWriteIndicator,
-        vaultSession,
-      });
+      let result;
+      try {
+        result = await unlockVault(msg, {
+          clearFillCapabilities,
+          joinUrl,
+          markActivity,
+          notifyUnlockProgress,
+          persistQueue,
+          queueVaultWrite,
+          safeGetCachedVault,
+          safeSaveCachedVault,
+          setVaultWriteIndicator,
+          vaultSession,
+        });
+      } catch (error) {
+        if (msg.type === MSG.UNLOCK) connectionSync.clearActiveKey();
+        throw error;
+      }
       if (msg.type === MSG.UNLOCK) {
         await connectionSync.onVaultUnlocked(msg.password).catch(() => {});
       }

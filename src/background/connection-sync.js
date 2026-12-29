@@ -1,8 +1,9 @@
-// Chrome Sync controller for the encrypted WebDAV connection profile.
+// Encrypted WebDAV connection profiles.
 //
-// Key derivation happens only when the Vault is unlocked with its full master
-// password. The derived key lives in service-worker memory until the Vault is
-// locked. chrome.storage.sync only ever receives the encrypted envelope.
+// A profile is stored locally (at rest) when persistent credentials are enabled
+// and optionally mirrored to Chrome Sync. Both copies are encrypted with
+// Argon2id + AES-GCM using a key derived from the Vault master password. The
+// derived key lives only in service-worker memory until the Vault is locked.
 
 import * as store from '../lib/kdbx-store.js';
 import * as cred from '../lib/credentials.js';
@@ -10,10 +11,13 @@ import { CREDENTIAL_STORAGE } from '../lib/messages.js';
 import { assertSafeWebdavUrl } from '../lib/webdav.js';
 import {
   CONNECTION_SYNC_STORAGE_KEY,
+  LOCAL_CONNECTION_STORAGE_KEY,
+} from '../lib/connection-keys.js';
+import {
   createConnectionSyncSalt,
-  decryptConnectionProfile,
   deriveConnectionSyncMaterial,
   isConnectionSyncEnvelope,
+  openConnectionProfile,
   parseConnectionSyncEnvelope,
   sealConnectionProfile,
   wipeKey,
@@ -28,23 +32,15 @@ export function clearActiveKey() {
 }
 
 export async function hasConnectionProfile() {
-  try {
-    const { [CONNECTION_SYNC_STORAGE_KEY]: envelope } = await chrome.storage.sync.get(CONNECTION_SYNC_STORAGE_KEY);
-    return isConnectionSyncEnvelope(envelope);
-  } catch {
-    return false;
-  }
+  return Boolean(await readProfile('sync', CONNECTION_SYNC_STORAGE_KEY));
+}
+
+export async function hasLocalProfile() {
+  return Boolean(await readProfile('local', LOCAL_CONNECTION_STORAGE_KEY));
 }
 
 export async function getConnectionSyncStatus() {
-  let envelope = null;
-  try {
-    const result = await chrome.storage.sync.get(CONNECTION_SYNC_STORAGE_KEY);
-    const candidate = result[CONNECTION_SYNC_STORAGE_KEY];
-    if (candidate) envelope = parseConnectionSyncEnvelope(candidate);
-  } catch {
-    // Report a damaged or unavailable sync area as an empty profile.
-  }
+  const envelope = await readProfile('sync', CONNECTION_SYNC_STORAGE_KEY);
   const cfg = await cred.getConfig();
   return {
     enabled: Boolean(cfg.connectionSync),
@@ -76,40 +72,142 @@ export async function setConnectionSyncEnabled(enabled) {
   }
   if (!cfg.connectionSync) await cred.saveConfig({ ...cfg, connectionSync: true, connectionSyncSalt: salt });
   const updated = await cred.getConfig();
-  if (canUseActiveKey(updated)) {
-    await pushCurrentProfile(updated);
+  const auth = await cred.getWebdavAuth();
+  if (canUseActiveKey(updated) && auth?.user && auth?.pass) {
+    if (updated.credentialStorage === CREDENTIAL_STORAGE.LOCAL) {
+      await writeProfile('local', LOCAL_CONNECTION_STORAGE_KEY, updated, auth, activeMaterial);
+    }
+    await writeProfile('sync', CONNECTION_SYNC_STORAGE_KEY, updated, auth, activeMaterial);
     lastError = '';
   }
   return getConnectionSyncStatus();
 }
 
 /**
- * Called after a full-master-password unlock. Deriving the session key here
- * makes turning on Chrome Sync later in the same session immediately effective.
+ * Prepare the WebDAV auth before unlocking. This is the only place where a
+ * browser restart can recover persistent credentials: the user enters the
+ * Vault master password, the newest encrypted profile is decrypted, and the
+ * resulting WebDAV auth is used by the normal unlock flow.
+ */
+export async function prepareConnectionBeforeUnlock(password) {
+  if (typeof password !== 'string' || !password) return false;
+  if (await cred.hasWebdavAuth()) return false;
+  const cfg = await cred.getConfig();
+  const candidates = [];
+  if (cfg.credentialStorage !== CREDENTIAL_STORAGE.SESSION) {
+    const local = await readProfile('local', LOCAL_CONNECTION_STORAGE_KEY);
+    if (local) candidates.push({ envelope: local, source: 'local' });
+  }
+  if (!cfg.url || !cfg.kdbxPath || cfg.connectionSync) {
+    const remote = await readProfile('sync', CONNECTION_SYNC_STORAGE_KEY);
+    if (remote) candidates.push({ envelope: remote, source: 'sync' });
+  }
+  if (!candidates.length) return false;
+  const configured = Boolean(cfg.url && cfg.kdbxPath);
+  candidates.sort((left, right) => {
+    const leftTime = Date.parse(left.envelope.updatedAt) || 0;
+    const rightTime = Date.parse(right.envelope.updatedAt) || 0;
+    if (leftTime !== rightTime) return rightTime - leftTime;
+    return left.source === 'local' ? -1 : 1;
+  });
+
+  let sawMismatch = false;
+  for (const candidate of candidates) {
+    let material = null;
+    try {
+      material = await deriveConnectionSyncMaterial(
+        password,
+        candidate.envelope.kdf.salt,
+        candidate.envelope.kdf,
+      );
+      const profile = await openConnectionProfile(candidate.envelope, material);
+      validateProfileConnection(profile);
+      if (configured && (profile.url !== cfg.url || profile.kdbxPath !== cfg.kdbxPath)) {
+        sawMismatch = true;
+        wipeKey(material);
+        continue;
+      }
+      await cred.saveConfig(configured
+        ? {
+          ...cfg,
+          connectionSyncSalt: candidate.envelope.kdf.salt,
+        }
+        : {
+          ...cfg,
+          url: profile.url,
+          kdbxPath: profile.kdbxPath,
+          keyfilePath: profile.keyfilePath,
+          connectionSyncSalt: candidate.envelope.kdf.salt,
+          ...(candidate.source === 'sync' ? { connectionSync: true } : {}),
+        }, { user: profile.webdavUser, pass: profile.webdavPass });
+      clearActiveKey();
+      activeMaterial = material;
+      lastError = '';
+      return true;
+    } catch (error) {
+      if (material) wipeKey(material);
+    }
+  }
+  if (sawMismatch) {
+    throw new Error('Saved WebDAV credentials do not match the current connection. Save the connection again.');
+  }
+  throw new Error('Unable to decrypt the saved WebDAV credentials. Enter the Vault master password.');
+}
+
+/**
+ * Called after a full-master-password unlock. The material may already be
+ * cached from prepareConnectionBeforeUnlock; otherwise derive it here.
  */
 export async function onVaultUnlocked(password) {
   if (typeof password !== 'string' || !password) return;
   let cfg = await cred.getConfig();
   if (!cfg.url || !cfg.kdbxPath) return;
+  const auth = await cred.getWebdavAuth();
+  if (!auth?.user || !auth?.pass) throw new Error('WebDAV credentials are unavailable after unlock.');
   if (!cfg.connectionSyncSalt) {
     await cred.saveConfig({ ...cfg, connectionSyncSalt: createConnectionSyncSalt() });
     cfg = await cred.getConfig();
   }
-  const material = await deriveConnectionSyncMaterial(password, cfg.connectionSyncSalt);
-  clearActiveKey();
-  activeMaterial = material;
-  if (cfg.connectionSync) {
-    await pushCurrentProfile(cfg);
+  const material = canUseActiveKey(cfg)
+    ? activeMaterial
+    : await deriveConnectionSyncMaterial(password, cfg.connectionSyncSalt);
+  if (!canUseActiveKey(cfg)) {
+    clearActiveKey();
+    activeMaterial = material;
+  }
+  try {
+    if (cfg.credentialStorage === CREDENTIAL_STORAGE.LOCAL) {
+      await writeProfile('local', LOCAL_CONNECTION_STORAGE_KEY, cfg, auth, material);
+    } else {
+      await chrome.storage.local.remove(LOCAL_CONNECTION_STORAGE_KEY);
+    }
+    await cred.clearLegacyLocalCredential();
+    if (cfg.connectionSync) {
+      await writeProfile('sync', CONNECTION_SYNC_STORAGE_KEY, cfg, auth, material);
+    }
     lastError = '';
+  } catch (error) {
+    lastError = syncErrorMessage(error);
+    throw error;
   }
 }
 
-/** Update the synced copy after a local connection or credential change, if possible. */
+/** Update encrypted local and synced copies after a connection or credential change. */
 export async function refreshFromCurrentConfig() {
   try {
     const cfg = await cred.getConfig();
-    if (cfg.connectionSync && canUseActiveKey(cfg)) {
-      await pushCurrentProfile(cfg);
+    const auth = await cred.getWebdavAuth();
+    const ready = Boolean(auth?.user && auth?.pass && canUseActiveKey(cfg));
+    if (cfg.credentialStorage !== CREDENTIAL_STORAGE.LOCAL) {
+      await chrome.storage.local.remove(LOCAL_CONNECTION_STORAGE_KEY);
+    } else if (ready) {
+      await writeProfile('local', LOCAL_CONNECTION_STORAGE_KEY, cfg, auth, activeMaterial);
+    }
+    if (ready) {
+      if (cfg.connectionSync) {
+        await writeProfile('sync', CONNECTION_SYNC_STORAGE_KEY, cfg, auth, activeMaterial);
+      }
+      if (cfg.credentialStorage === CREDENTIAL_STORAGE.LOCAL) await cred.clearLegacyLocalCredential();
       lastError = '';
     }
   } catch (error) {
@@ -119,79 +217,74 @@ export async function refreshFromCurrentConfig() {
 }
 
 /**
- * Called before the normal unlock path when no local connection exists but a
- * Chrome Sync profile does. The password is verified by decrypting the profile;
- * the same password is then used by the normal KDBX unlock flow.
- */
-export async function restoreBeforeUnlock(password) {
-  const cfg = await cred.getConfig();
-  if (cfg.url && cfg.kdbxPath) return false;
-  const { [CONNECTION_SYNC_STORAGE_KEY]: saved } = await chrome.storage.sync.get(CONNECTION_SYNC_STORAGE_KEY);
-  if (!saved) return false;
-  const envelope = parseConnectionSyncEnvelope(saved, { requireValidKdf: true });
-  const profile = await decryptConnectionProfile(envelope, password);
-  assertSafeWebdavUrl(profile.url);
-  if (profile.keyfilePath) assertSafeWebdavUrl(new URL(profile.keyfilePath, `${profile.url.replace(/\/+$/, '')}/`).href);
-  await cred.saveConfig({
-    ...cfg,
-    url: profile.url,
-    kdbxPath: profile.kdbxPath,
-    keyfilePath: profile.keyfilePath,
-    connectionSync: true,
-    connectionSyncSalt: envelope.kdf.salt,
-    credentialStorage: CREDENTIAL_STORAGE.LOCAL,
-  }, { user: profile.webdavUser, pass: profile.webdavPass });
-  lastError = '';
-  return true;
-}
-
-/**
- * Keep the synced copy aligned after the Vault master password changes. If
- * rotation cannot be completed, remove the old copy so it never remains usable
- * with the previous master password.
+ * Keep encrypted local/synced copies aligned after the Vault master password
+ * changes. Remove old copies before writing new ones so an old-password
+ * envelope can never survive a failed rotation.
  */
 export async function onMasterPasswordChanged(password, changed) {
   clearActiveKey();
   if (!changed) return;
   const cfg = await cred.getConfig();
-  if (!cfg.connectionSync) return;
+  const persistLocal = cfg.credentialStorage === CREDENTIAL_STORAGE.LOCAL;
+  if (!persistLocal && !cfg.connectionSync) return;
   try {
-    await chrome.storage.sync.remove(CONNECTION_SYNC_STORAGE_KEY);
     const salt = cfg.connectionSyncSalt || createConnectionSyncSalt();
     if (salt !== cfg.connectionSyncSalt) {
       cfg.connectionSyncSalt = salt;
       await cred.saveConfig(cfg);
     }
+    const auth = await cred.getWebdavAuth();
+    if (!auth?.user || !auth?.pass) {
+      throw new Error('No WebDAV credentials are available to update saved connection profiles.');
+    }
     const material = await deriveConnectionSyncMaterial(password, salt);
     try {
-      const auth = await cred.getWebdavAuth();
-      if (!auth?.user || !auth?.pass) throw new Error('No WebDAV credentials are available for Chrome Sync.');
-      const envelope = await sealConnectionProfile(profileFromConfig(cfg, auth), material);
-      await chrome.storage.sync.set({ [CONNECTION_SYNC_STORAGE_KEY]: envelope });
+      await Promise.all([
+        chrome.storage.local.remove(LOCAL_CONNECTION_STORAGE_KEY),
+        chrome.storage.sync.remove(CONNECTION_SYNC_STORAGE_KEY),
+      ]);
+      if (persistLocal) await writeProfile('local', LOCAL_CONNECTION_STORAGE_KEY, cfg, auth, material);
+      if (cfg.connectionSync) await writeProfile('sync', CONNECTION_SYNC_STORAGE_KEY, cfg, auth, material);
+      await cred.clearLegacyLocalCredential();
       lastError = '';
     } finally {
       wipeKey(material);
     }
   } catch (error) {
     lastError = syncErrorMessage(error);
+    await Promise.allSettled([
+      chrome.storage.local.remove(LOCAL_CONNECTION_STORAGE_KEY),
+      chrome.storage.sync.remove(CONNECTION_SYNC_STORAGE_KEY),
+    ]);
   }
 }
 
-async function pushCurrentProfile(cfg) {
-  if (!canUseActiveKey(cfg)) throw new Error('Unlock the Vault with its master password to update Chrome Sync.');
-  const auth = await cred.getWebdavAuth();
-  if (!auth?.user || !auth?.pass) throw new Error('WebDAV credentials are unavailable for Chrome Sync.');
-  const existing = await chrome.storage.sync.get(CONNECTION_SYNC_STORAGE_KEY);
-  let createdAt = '';
-  try {
-    const previous = parseConnectionSyncEnvelope(existing[CONNECTION_SYNC_STORAGE_KEY]);
-    if (previous.kdf.salt === cfg.connectionSyncSalt) createdAt = previous.createdAt;
-  } catch {
-    // No usable previous envelope; start a fresh creation date.
-  }
-  const envelope = await sealConnectionProfile(profileFromConfig(cfg, auth), activeMaterial, { createdAt });
-  await chrome.storage.sync.set({ [CONNECTION_SYNC_STORAGE_KEY]: envelope });
+async function writeProfile(area, key, cfg, auth, material) {
+  const previous = await readProfile(area, key);
+  const createdAt = previous && previous.kdf.salt === material.salt ? previous.createdAt : '';
+  const envelope = await sealConnectionProfile(profileFromConfig(cfg, auth), material, { createdAt });
+  await chrome.storage[area].set({ [key]: envelope });
   return envelope;
+}
+
+async function readProfile(area, key) {
+  try {
+    const storage = chrome.storage?.[area];
+    if (!storage) return null;
+    const result = await storage.get(key);
+    const raw = result?.[key];
+    if (!isConnectionSyncEnvelope(raw)) return null;
+    return parseConnectionSyncEnvelope(raw, { requireValidKdf: true });
+  } catch {
+    return null;
+  }
+}
+
+function validateProfileConnection(profile) {
+  assertSafeWebdavUrl(profile.url);
+  if (profile.keyfilePath) {
+    assertSafeWebdavUrl(new URL(profile.keyfilePath, `${profile.url.replace(/\/+$/, '')}/`).href);
+  }
 }
 
 function profileFromConfig(cfg, auth) {

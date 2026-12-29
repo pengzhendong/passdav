@@ -16,7 +16,7 @@ PassDav is a browser extension that opens a KeePass-compatible KDBX vault stored
 PassDav reads and processes the following data locally to provide the password-manager features:
 
 - **Vault data** from the KDBX file and optional key file you choose on WebDAV, including entries, notes, attachments, history, and TOTP data. The vault is decrypted in browser memory. An encrypted KDBX cache and up to five encrypted pre-write backups may be stored in this browser's extension storage.
-- **Authentication information** you enter or store, such as your Vault master password, WebDAV credentials, and logins in your vault. The Vault master password is never persisted. WebDAV credentials are stored in this browser's extension storage by default, or only for the current session if you select that option. The optional Chrome Sync feature is described below.
+- **Authentication information** you enter or store, such as your Vault master password, WebDAV credentials, and logins in your vault. The Vault master password is never persisted. Once the Vault is unlocked, WebDAV credentials are used from this browser session. With persistent credentials enabled (the default), the WebDAV password is stored encrypted at rest in this browser's extension storage using an Argon2id-derived key from the Vault master password and AES-GCM. If you select session-only credentials, they are kept only in session storage and are cleared when Chrome exits or the extension reloads. The optional Chrome Sync feature is described below.
 - **Website content and form fields.** Content scripts read login and TOTP fields and page content on HTTP(S) pages so that PassDav can detect fields and offer to fill or save credentials when you ask it to. Page content is not sent to the developer.
 - **Website addresses.** PassDav uses the current tab's address and saved entry URLs to match entries and show site icons. This information is not sent to the developer.
 - **Settings and local key files.** PassDav stores settings such as language and idle-lock timeout. A local key file, if you select one, remains in a file handle on this device; PassDav does not copy its contents into extension storage.
@@ -63,7 +63,7 @@ PassDav requests the following permissions to provide its password-manager featu
 
 ## Security
 
-PassDav is designed to keep secrets local and to minimize how far they travel. WebDAV connections require HTTPS (HTTP is permitted only for localhost development). The Vault master password is never saved, and optional Chrome Sync profiles are encrypted before leaving the device. PassDav is an early release and has not received an independent security audit; do not use it as your only copy of critical data.
+PassDav is designed to keep secrets local and to minimize how far they travel. WebDAV connections require HTTPS (HTTP is permitted only for localhost development). The Vault master password is never saved; persistent local WebDAV credentials and optional Chrome Sync profiles are encrypted with a key derived from that master password. PassDav is an early release and has not received an independent security audit; do not use it as your only copy of critical data.
 
 ## Retention and deletion
 

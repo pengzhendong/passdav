@@ -6,7 +6,7 @@
 
 import { argon2id } from 'hash-wasm';
 
-export const CONNECTION_SYNC_STORAGE_KEY = 'passdav:connection-sync';
+export { CONNECTION_SYNC_STORAGE_KEY, LOCAL_CONNECTION_STORAGE_KEY } from './connection-keys.js';
 export const CONNECTION_SYNC_FORMAT = 'passdav-connection-sync';
 export const CONNECTION_SYNC_VERSION = 1;
 

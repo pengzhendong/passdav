@@ -81,7 +81,7 @@ PassDav is a KeePass-compatible password manager. It opens a user-selected KDBX 
 
 | 权限 | 建议填写理由 |
 | --- | --- |
-| `storage` | Store extension settings, encrypted Vault cache and backups, WebDAV credentials, and the optional encrypted Chrome Sync connection profile. |
+| `storage` | Store extension settings, encrypted Vault cache and backups, encrypted WebDAV credentials, and the optional encrypted Chrome Sync connection profile. |
 | `alarms` | Lock the Vault automatically after the configured idle timeout. |
 | `scripting` | Inject the bundled field-detection and fill UI into tabs that were already open when the extension was installed or reloaded. No remote scripts are loaded. |
 | `favicon` | Display site icons for saved entries using Chrome's local Favicon API. |
@@ -121,19 +121,16 @@ Chrome Sync 默认关闭，开启时界面会明确说明：
 - 移除未使用的 `activeTab` 权限。
 - Chrome Sync 开关前增加显式确认对话框，明确列出会同步的内容，并明确主密码和本地密钥文件不会上传。
 - Chrome Sync 只使用已有的 `storage` 权限，不新增权限；新代码只写 `chrome.storage.sync`，不加载远程脚本。
+- 持久保存的 WebDAV 密码已改为应用层加密存储（Argon2id + AES-GCM，密钥由 Vault 主密码派生）；首次成功解锁后写入，旧版明文在首次完整解锁时迁移并删除，并保留仅会话保存选项。
+- Chrome 重启后输入一次 Vault 主密码即可解密 WebDAV 连接并解锁，不需要重新填写 WebDAV 配置。
 - WebAssembly 仅使用随扩展打包的 Argon2 模块；CSP 禁止普通 `eval`。
 - 没有新增分析、遥测、广告 SDK；未发现向开发者服务器发送数据的代码。
 
 ## 四、仍需你决定或承担的产品风险
 
-1. **本地 WebDAV 凭据默认持久保存**：当前默认把 WebDAV 密码写入 `chrome.storage.local`，这是浏览器扩展存储，不是应用层加密。Chrome Web Store 的 Handling Requirements 要求妥善保护用户数据（包括静态存储）；审核员可能把这视为风险。选项是：
-   - 把默认改为 `session`（更安全，但 Chrome 重启后需要重新输入 WebDAV 凭据）；或
-   - 保留持久保存，但在 UI 中明确说明并让用户主动选择“持久保存”；或
-   - 将凭据也做成主密码派生的密文存储（改动更大）。
-   本次没有擅自改变该产品行为。
-2. **所有 HTTP(S) 页面的 host permission**：密码管理器通常需要全站权限来检测表单，但这会触发最宽的安装警告，也可能被要求解释为什么包含 `http://*/*`。如果只支持 HTTPS（以及 localhost），可以减少风险，但会失去 HTTP 页面填充能力。当前保留全站权限，理由是核心功能需要；审核时应在权限理由中明确说明。
-3. **私有仓库与上架材料**：公开隐私政策 URL、公开源码/对应源码、公开测试 WebDAV 环境都需要你决定并准备；代码无法替你发布这些外部内容。
-4. **密钥文件的同步边界**：本地密钥文件不会同步，新电脑需要手动选择；当前 Chrome Sync 配置只用主密码加密连接配置，不使用密钥文件作为额外加密因子。UI 和隐私政策已披露主密码/密钥文件不上传。
+1. **所有 HTTP(S) 页面的 host permission**：密码管理器通常需要全站权限来检测表单，但这会触发最宽的安装警告，也可能被要求解释为什么包含 `http://*/*`。如果只支持 HTTPS（以及 localhost），可以减少风险，但会失去 HTTP 页面填充能力。当前保留全站权限，理由是核心功能需要；审核时应在权限理由中明确说明。
+2. **私有仓库与上架材料**：公开隐私政策 URL、公开源码/对应源码、公开测试 WebDAV 环境都需要你决定并准备；代码无法替你发布这些外部内容。
+3. **密钥文件的同步边界**：本地密钥文件不会同步，新电脑需要手动选择；当前 Chrome Sync 配置只用主密码加密连接配置，不使用密钥文件作为额外加密因子。UI 和隐私政策已披露主密码/密钥文件不上传。
 
 ## 五、建议的提交顺序
 

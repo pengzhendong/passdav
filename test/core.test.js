@@ -516,6 +516,21 @@ test('locked popup stays quiet when ready and exposes one unlock action', () => 
     configured: false,
     hasSyncedProfile: true,
   }).canUnlock, true);
+  assert.deepEqual(lockedViewModel({
+    configured: true,
+    hasWebdavAuth: false,
+    hasWebdavPermission: true,
+    hasRecoverableConnection: true,
+  }), {
+    canUnlock: true,
+    message: 'Saved WebDAV credentials are encrypted. Enter the Vault master password to unlock.',
+    tone: 'info',
+    showSettings: false,
+  });
+  assert.equal(lockedViewModel({
+    configured: false,
+    hasRecoverableConnection: true,
+  }).canUnlock, true);
   assert.deepEqual(unlockInputModel({ locked: true, quickUnlockAvailable: true }), {
     label: 'KDBX master password (optional)',
     placeholder: 'Leave blank to use quick unlock',
@@ -1187,7 +1202,7 @@ test('failed Quick Unlock persistence removes an older session result', async (t
   store.clear();
 });
 
-test('WebDAV credentials can stay session-only or migrate to persistent extension storage', async (t) => {
+test('WebDAV credentials stay in session storage and never write plaintext locally', async (t) => {
   const originalChrome = globalThis.chrome;
   const local = {};
   const session = {};
@@ -1216,10 +1231,20 @@ test('WebDAV credentials can stay session-only or migrate to persistent extensio
   assert.deepEqual(session['passdav:session-cred'], { user: 'alice', pass: 'secret' });
   assert.equal(local['passdav:cred'], undefined);
 
-  await credentials.saveConfig({ ...base, credentialStorage: CREDENTIAL_STORAGE.LOCAL });
-  assert.deepEqual(local['passdav:cred'], { user: 'alice', pass: 'secret' });
-  assert.equal(session['passdav:session-cred'], undefined);
+  await credentials.saveConfig({
+    ...base,
+    credentialStorage: CREDENTIAL_STORAGE.LOCAL,
+  }, { user: 'alice', pass: 'secret' });
+  assert.equal(local['passdav:cred'], undefined);
+  assert.deepEqual(session['passdav:session-cred'], { user: 'alice', pass: 'secret' });
   assert.deepEqual(await credentials.getWebdavAuth(), { user: 'alice', pass: 'secret' });
+
+  await credentials.clearCredential();
+  session['passdav:session-cred'] = undefined;
+  delete session['passdav:session-cred'];
+  local['passdav:cred'] = { user: 'legacy', pass: 'legacy secret' };
+  assert.deepEqual(await credentials.getWebdavAuth(), { user: 'legacy', pass: 'legacy secret' });
+  assert.deepEqual(session['passdav:session-cred'], { user: 'legacy', pass: 'legacy secret' });
 
 });
 
@@ -1302,7 +1327,7 @@ test('Chrome Sync envelopes reject malformed data and unsafe KDF settings', asyn
   connectionSync.wipeKey(material);
 });
 
-test('connection sync uploads ciphertext and restores a blank browser profile', async (t) => {
+test('encrypted WebDAV credentials survive a browser restart and password rotation', async (t) => {
   const originalChrome = globalThis.chrome;
   const makeArea = (values) => ({
     async get(key) {
@@ -1337,33 +1362,188 @@ test('connection sync uploads ciphertext and restores a blank browser profile', 
     connectionSyncSalt: salt,
   }, { user: 'alice', pass: 'webdav secret' });
   await connectionSyncController.onVaultUnlocked('master secret');
-  const envelope = syncArea[connectionSync.CONNECTION_SYNC_STORAGE_KEY];
-  assert.ok(envelope);
-  assert.equal(JSON.stringify(envelope).includes('webdav secret'), false);
-  assert.equal(JSON.stringify(envelope).includes('https://dav.example.com'), false);
-  assert.equal(envelope.kdf.salt, salt);
+  const localEnvelope = localA[connectionSync.LOCAL_CONNECTION_STORAGE_KEY];
+  const syncEnvelope = syncArea[connectionSync.CONNECTION_SYNC_STORAGE_KEY];
+  assert.ok(localEnvelope);
+  assert.ok(syncEnvelope);
+  for (const envelope of [localEnvelope, syncEnvelope]) {
+    const serialized = JSON.stringify(envelope);
+    assert.equal(serialized.includes('webdav secret'), false);
+    assert.equal(serialized.includes('https://dav.example.com'), false);
+    assert.equal(serialized.includes('alice'), false);
+    assert.equal(envelope.kdf.salt, salt);
+  }
+  assert.equal(localA['passdav:cred'], undefined);
   assert.equal((await connectionSyncController.getConnectionSyncStatus()).hasProfile, true);
+  assert.equal(await connectionSyncController.hasLocalProfile(), true);
 
-  await credentials.clearCredential();
-  const localB = {};
-  const syncB = { ...syncArea };
-  const sessionB = {};
-  globalThis.chrome = installChrome({ local: localB, sync: syncB, session: sessionB });
+  // Simulate closing Chrome: session storage and the in-memory credential are
+  // gone, while the encrypted local profile remains.
+  await credentials.lock();
+  delete sessionA['passdav:session-cred'];
+  connectionSyncController.clearActiveKey();
+  assert.equal(await credentials.hasWebdavAuth(), false);
   await assert.rejects(
-    () => connectionSyncController.restoreBeforeUnlock('wrong master secret'),
-    /Unable to decrypt the Chrome Sync connection profile/,
+    () => connectionSyncController.prepareConnectionBeforeUnlock('wrong master secret'),
+    /Unable to decrypt the saved WebDAV credentials/,
   );
-  assert.equal(await connectionSyncController.restoreBeforeUnlock('master secret'), true);
+  assert.equal(await connectionSyncController.prepareConnectionBeforeUnlock('master secret'), true);
   const restored = await credentials.getConfig();
   assert.equal(restored.url, 'https://dav.example.com');
   assert.equal(restored.connectionSync, true);
   assert.equal(restored.connectionSyncSalt, salt);
   assert.deepEqual(await credentials.getWebdavAuth(), { user: 'alice', pass: 'webdav secret' });
+  await connectionSyncController.onVaultUnlocked('master secret');
+
+  await connectionSyncController.onMasterPasswordChanged('new master secret', true);
+  // Simulate another browser restart after the master password changed.
+  await credentials.lock();
+  delete sessionA['passdav:session-cred'];
+  connectionSyncController.clearActiveKey();
+  await assert.rejects(
+    () => connectionSyncController.prepareConnectionBeforeUnlock('master secret'),
+    /Unable to decrypt the saved WebDAV credentials/,
+  );
+  assert.equal(await connectionSyncController.prepareConnectionBeforeUnlock('new master secret'), true);
 
   const disabled = await connectionSyncController.setConnectionSyncEnabled(false);
   assert.equal(disabled.enabled, false);
   assert.equal(disabled.hasProfile, false);
-  assert.equal(syncB[connectionSync.CONNECTION_SYNC_STORAGE_KEY], undefined);
+  assert.equal(syncArea[connectionSync.CONNECTION_SYNC_STORAGE_KEY], undefined);
+  assert.ok(localA[connectionSync.LOCAL_CONNECTION_STORAGE_KEY]);
+});
+
+test('Chrome Sync restores a blank browser profile and keeps the local copy encrypted', async (t) => {
+  const originalChrome = globalThis.chrome;
+  const makeArea = (values) => ({
+    async get(key) {
+      if (Array.isArray(key)) return Object.fromEntries(key.map((item) => [item, values[item]]));
+      if (typeof key === 'string') return { [key]: values[key] };
+      return { ...values };
+    },
+    async set(items) { Object.assign(values, items); },
+    async remove(key) { delete values[key]; },
+  });
+  const installChrome = ({ local, sync, session }) => ({
+    storage: { local: makeArea(local), sync: makeArea(sync), session: makeArea(session) },
+    alarms: { create() {}, async clear() { return true; } },
+  });
+  const localA = {};
+  const syncArea = {};
+  const sessionA = {};
+  globalThis.chrome = installChrome({ local: localA, sync: syncArea, session: sessionA });
+  t.after(async () => {
+    connectionSyncController.clearActiveKey();
+    await credentials.clearCredential().catch(() => {});
+    globalThis.chrome = originalChrome;
+  });
+
+  const salt = connectionSync.createConnectionSyncSalt();
+  await credentials.saveConfig({
+    url: 'https://dav.example.com',
+    kdbxPath: 'vault.kdbx',
+    idleTimeoutSec: 900,
+    connectionSync: true,
+    connectionSyncSalt: salt,
+  }, { user: 'alice', pass: 'webdav secret' });
+  await connectionSyncController.onVaultUnlocked('master secret');
+  const syncEnvelope = syncArea[connectionSync.CONNECTION_SYNC_STORAGE_KEY];
+  assert.ok(syncEnvelope);
+  await credentials.clearCredential();
+
+  const localB = {};
+  const syncB = { ...syncArea };
+  const sessionB = {};
+  globalThis.chrome = installChrome({ local: localB, sync: syncB, session: sessionB });
+  await assert.rejects(
+    () => connectionSyncController.prepareConnectionBeforeUnlock('wrong master secret'),
+    /Unable to decrypt the saved WebDAV credentials/,
+  );
+  assert.equal(await connectionSyncController.prepareConnectionBeforeUnlock('master secret'), true);
+  const restored = await credentials.getConfig();
+  assert.equal(restored.url, 'https://dav.example.com');
+  assert.equal(restored.connectionSync, true);
+  assert.equal(restored.connectionSyncSalt, salt);
+  assert.deepEqual(await credentials.getWebdavAuth(), { user: 'alice', pass: 'webdav secret' });
+  await connectionSyncController.onVaultUnlocked('master secret');
+  assert.ok(localB[connectionSync.LOCAL_CONNECTION_STORAGE_KEY]);
+  assert.equal(JSON.stringify(localB[connectionSync.LOCAL_CONNECTION_STORAGE_KEY]).includes('webdav secret'), false);
+});
+
+test('legacy plaintext WebDAV credentials are migrated on the first full unlock', async (t) => {
+  const originalChrome = globalThis.chrome;
+  const local = {};
+  const sync = {};
+  const session = {};
+  const makeArea = (values) => ({
+    async get(key) {
+      if (Array.isArray(key)) return Object.fromEntries(key.map((item) => [item, values[item]]));
+      if (typeof key === 'string') return { [key]: values[key] };
+      return { ...values };
+    },
+    async set(items) { Object.assign(values, items); },
+    async remove(key) { delete values[key]; },
+  });
+  globalThis.chrome = {
+    storage: { local: makeArea(local), sync: makeArea(sync), session: makeArea(session) },
+    alarms: { create() {}, async clear() { return true; } },
+  };
+  t.after(async () => {
+    connectionSyncController.clearActiveKey();
+    await credentials.clearCredential().catch(() => {});
+    globalThis.chrome = originalChrome;
+  });
+
+  await credentials.clearCredential();
+  const salt = connectionSync.createConnectionSyncSalt();
+  await credentials.saveConfig({
+    url: 'https://dav.example.com',
+    kdbxPath: 'vault.kdbx',
+    idleTimeoutSec: 900,
+    connectionSyncSalt: salt,
+  });
+  local['passdav:cred'] = { user: 'legacy', pass: 'legacy webdav password' };
+  await connectionSyncController.onVaultUnlocked('master secret');
+  assert.ok(local[connectionSync.LOCAL_CONNECTION_STORAGE_KEY]);
+  assert.equal(JSON.stringify(local[connectionSync.LOCAL_CONNECTION_STORAGE_KEY]).includes('legacy webdav password'), false);
+  assert.equal(local['passdav:cred'], undefined);
+  assert.deepEqual(session['passdav:session-cred'], { user: 'legacy', pass: 'legacy webdav password' });
+});
+
+test('session-only WebDAV credentials do not leave a local encrypted profile', async (t) => {
+  const originalChrome = globalThis.chrome;
+  const local = {};
+  const sync = {};
+  const session = {};
+  const makeArea = (values) => ({
+    async get(key) {
+      if (Array.isArray(key)) return Object.fromEntries(key.map((item) => [item, values[item]]));
+      if (typeof key === 'string') return { [key]: values[key] };
+      return { ...values };
+    },
+    async set(items) { Object.assign(values, items); },
+    async remove(key) { delete values[key]; },
+  });
+  globalThis.chrome = {
+    storage: { local: makeArea(local), sync: makeArea(sync), session: makeArea(session) },
+    alarms: { create() {}, async clear() { return true; } },
+  };
+  t.after(async () => {
+    connectionSyncController.clearActiveKey();
+    await credentials.clearCredential().catch(() => {});
+    globalThis.chrome = originalChrome;
+  });
+
+  await credentials.saveConfig({
+    url: 'https://dav.example.com',
+    kdbxPath: 'vault.kdbx',
+    credentialStorage: CREDENTIAL_STORAGE.SESSION,
+    idleTimeoutSec: 900,
+  }, { user: 'alice', pass: 'webdav secret' });
+  await connectionSyncController.onVaultUnlocked('master secret');
+  assert.equal(local[connectionSync.LOCAL_CONNECTION_STORAGE_KEY], undefined);
+  assert.equal(sync[connectionSync.CONNECTION_SYNC_STORAGE_KEY], undefined);
+  assert.deepEqual(await credentials.getWebdavAuth(), { user: 'alice', pass: 'webdav secret' });
 });
 
 test('encrypted Vault backups retain the newest five and support read/delete', async (t) => {
