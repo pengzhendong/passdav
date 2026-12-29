@@ -21,9 +21,9 @@
 }
 
 html {
-  width: 380px;
-  min-width: 380px;
-  max-width: 380px;
+  width: 280px;
+  min-width: 280px;
+  max-width: 280px;
   overflow-x: hidden;
   background: var(--bg);
 }
@@ -63,7 +63,6 @@ header {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
   min-width: 0;
 }
 
@@ -75,24 +74,10 @@ header {
   box-shadow: 0 3px 10px rgba(31, 136, 61, 0.18);
 }
 
-.brand h1 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-
 .header-actions {
   display: flex;
   align-items: center;
   gap: 2px;
-}
-
-h1 {
-  font-size: 16px;
-  margin: 0;
 }
 
 form {
