@@ -1,6 +1,6 @@
 {
   "name": "passdav",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "WebDAV-backed KeePass password manager for the browser.",
   "license": "GPL-3.0-only",
   "type": "module",
@@ -33,6 +33,6 @@
     "vite": "^8.2.1"
   },
   "overrides": {
-    "@xmldom/xmldom": "0.8.13"
+    "@xmldom/xmldom": "0.8.15"
   }
 }

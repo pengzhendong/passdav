@@ -53,8 +53,8 @@ KDBX master password: ...
 
 ### 4. 版本号和新的构建产物
 
-- 当前代码已经比 GitHub 上的 `v0.1.0` 更新。第一次提交商店前，应把 `package.json` 和 `manifest.config.js` 的版本号一起提升，运行全部检查，再重新生成 ZIP / source ZIP / SHA256SUMS。
-- 不要上传旧的 `PassDav-v0.1.0.zip`；先运行 `npm run check` 和 `npm run package`，使用新生成的商店 ZIP。
+- 当前版本已提升为 `v0.2.0`，`package.json` 和 `manifest.config.js` 已保持一致。第一次提交商店前，请使用本次生成的 ZIP / source ZIP / SHA256SUMS。
+- 不要上传旧的 `PassDav-v0.1.0.zip`；使用 `release/PassDav-v0.2.0.zip`。
 - 商店 ZIP 的根目录必须有 `manifest.json`；当前 `scripts/package-release.mjs` 生成的扩展 ZIP 已满足。
 
 ### 5. 商店素材和资料
