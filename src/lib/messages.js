@@ -66,6 +66,8 @@ export const MSG = {
   PATCH_CONFIG: 'patch-config', // { configPatch } -> { ok }
   SAVE_CONNECTION: 'save-connection', // verify and save WebDAV connection, then cache encrypted Vault
   GET_CONFIG: 'get-config', // -> { ok, config }  (secrets redacted where appropriate)
+  GET_CONNECTION_SYNC_STATUS: 'get-connection-sync-status', // -> encrypted sync profile status, no secrets
+  SET_CONNECTION_SYNC: 'set-connection-sync', // { enabled } -> enable/disable encrypted Chrome Sync profile
   SAVE_CREDENTIAL: 'save-credential', // { webdavUser, webdavPass } -> { ok }
   CLEAR_CREDENTIAL: 'clear-credential', // -> { ok }
   RESTORE_BACKUP: 'restore-backup', // { backupId } -> conditionally replace current remote Vault
@@ -83,4 +85,4 @@ export const CREDENTIAL_STORAGE = {
 
 export const DEFAULT_IDLE_TIMEOUT_SEC = 15 * 60; // 15 minutes
 
-/** @typedef {{ url:string, webdavUser?:string, kdbxPath:string, keyfilePath?:string, strategy:string, credentialStorage:'session'|'local', idleTimeoutSec:number, language:'zh-CN'|'en' }} Config */
+/** @typedef {{ url:string, webdavUser?:string, kdbxPath:string, keyfilePath?:string, strategy:string, credentialStorage:'session'|'local', idleTimeoutSec:number, language:'zh-CN'|'en', connectionSync?:boolean, connectionSyncSalt?:string }} Config */

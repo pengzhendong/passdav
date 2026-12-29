@@ -553,6 +553,91 @@ test('runs unlock, page integration, and serialized WebDAV entry writes in real 
   }
 });
 
+test('restores an encrypted connection profile from Chrome Sync on a fresh profile', async () => {
+  test.setTimeout(120_000);
+  const profileA = await mkdtemp(resolve(tmpdir(), 'passdav-sync-a-'));
+  const profileB = await mkdtemp(resolve(tmpdir(), 'passdav-sync-b-'));
+  let first;
+  let second;
+  try {
+    first = await launchExtensionContext(profileA);
+    const popupUrlA = `chrome-extension://${first.extensionId}/src/popup/popup.html`;
+    const optionsUrlA = `chrome-extension://${first.extensionId}/src/options/options.html#settings`;
+    const popupA = await first.context.newPage();
+    await popupA.goto(popupUrlA);
+    await expect(popupA.locator('#setup-action')).toBeVisible();
+
+    const optionsA = await first.context.newPage();
+    await optionsA.goto(optionsUrlA);
+    await optionsA.locator('#url').fill(baseUrl);
+    await optionsA.locator('#kdbxPath').fill('vault.kdbx');
+    await optionsA.locator('#wd-user').fill('e2e');
+    await optionsA.locator('#wd-pass').fill('e2e');
+    await optionsA.getByRole('button', { name: '保存连接' }).click();
+    await expect(optionsA.locator('#msg')).toHaveText('连接已保存，密码库已准备好，可以解锁。');
+
+    await popupA.reload();
+    await expect(popupA.locator('#unlock-form')).toBeVisible();
+    await popupA.locator('#kdbx-pass').fill(MASTER_PASSWORD);
+    await popupA.locator('#unlock-submit').click();
+    await expect(popupA.locator('#unlocked-view')).toBeVisible();
+
+    await expect(optionsA.locator('#enable-connection-sync')).toBeEnabled();
+    optionsA.once('dialog', (dialog) => dialog.accept());
+    await optionsA.locator('#enable-connection-sync').click();
+    await expect(optionsA.locator('#connection-sync-badge')).toHaveText('已开启');
+    await expect(optionsA.locator('#connection-sync-status')).toContainText('上次同步：');
+    const syncState = (await sendExtensionMessage(optionsA, { type: 'get-connection-sync-status' })).data;
+    expect(syncState).toMatchObject({ enabled: true, hasProfile: true, ready: true });
+    const stored = await optionsA.evaluate(() => chrome.storage.sync.get('passdav:connection-sync'));
+    const envelope = stored['passdav:connection-sync'];
+    expect(envelope).toBeTruthy();
+    expect(JSON.stringify(envelope)).not.toContain(baseUrl);
+    expect(JSON.stringify(envelope)).not.toContain(MASTER_PASSWORD);
+    await first.context.close();
+    first = null;
+
+    second = await launchExtensionContext(profileB);
+    const popupUrlB = `chrome-extension://${second.extensionId}/src/popup/popup.html`;
+    const popupB = await second.context.newPage();
+    await popupB.goto(popupUrlB);
+    await popupB.evaluate((value) => chrome.storage.sync.set({ 'passdav:connection-sync': value }), envelope);
+    await popupB.reload();
+    await expect(popupB.locator('#unlock-form')).toBeVisible();
+    await expect(popupB.locator('#unlock-submit')).toHaveText('恢复并解锁');
+    await expect(popupB.locator('#locked-notice')).toContainText('Chrome 同步中有一份加密的连接配置');
+    await popupB.locator('#kdbx-pass').fill(MASTER_PASSWORD);
+    await popupB.locator('#unlock-submit').click();
+    await expect(popupB.locator('#unlocked-view')).toBeVisible();
+
+    const restoredConfig = (await sendExtensionMessage(popupB, { type: 'get-config' })).data.config;
+    expect(restoredConfig).toMatchObject({
+      url: baseUrl,
+      kdbxPath: 'vault.kdbx',
+      webdavUser: 'e2e',
+      connectionSync: true,
+    });
+  } finally {
+    await first?.context.close().catch(() => {});
+    await second?.context.close().catch(() => {});
+    await rm(profileA, { recursive: true, force: true });
+    await rm(profileB, { recursive: true, force: true });
+  }
+});
+
+async function launchExtensionContext(profile) {
+  const context = await chromium.launchPersistentContext(profile, {
+    headless: false,
+    args: [
+      `--disable-extensions-except=${EXTENSION_PATH}`,
+      `--load-extension=${EXTENSION_PATH}`,
+    ],
+  });
+  let worker = context.serviceWorkers()[0];
+  if (!worker) worker = await context.waitForEvent('serviceworker');
+  return { context, worker, extensionId: new URL(worker.url()).host };
+}
+
 function sendExtensionMessage(page, message) {
   return page.evaluate(
     (payload) => new Promise((resolveMessage) => chrome.runtime.sendMessage(payload, resolveMessage)),

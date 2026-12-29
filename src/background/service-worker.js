@@ -27,6 +27,7 @@ import { createVaultSessionState } from './vault-session-state.js';
 import { canHandleEntryMessage, handleEntryMessage } from './entry-message-handler.js';
 import { assertKdbxFile, unlockVault } from './unlock-controller.js';
 import { createVaultWriteController } from './vault-write-controller.js';
+import * as connectionSync from './connection-sync.js';
 import {
   safeClearCachedVault,
   safeGetCachedVault,
@@ -64,6 +65,7 @@ cred.onIdleLock(async () => {
   store.clear();
   clearFillCapabilities();
   vaultSession.setReadOnly();
+  connectionSync.clearActiveKey();
   await clearArgon2Session();
 });
 
@@ -142,6 +144,7 @@ async function handle(msg, sender) {
         language: cfg.language,
         hasWebdavAuth: await cred.hasWebdavAuth(),
         hasWebdavPermission: await hasWebdavPermission(cfg),
+        hasSyncedProfile: await connectionSync.hasConnectionProfile(),
         quickUnlockAvailable: await hasArgon2Session(),
         readOnly: sessionState.readOnly,
         readOnlyReason: tr(sessionState.readOnlyReason),
@@ -200,9 +203,13 @@ async function handle(msg, sender) {
     }
 
     case MSG.UNLOCK:
-    case MSG.QUICK_UNLOCK:
+    case MSG.QUICK_UNLOCK: {
       requireExtensionUi(sender);
-      return unlockVault(msg, {
+      if (msg.type === MSG.UNLOCK) {
+        connectionSync.clearActiveKey();
+        await connectionSync.restoreBeforeUnlock(msg.password);
+      }
+      const result = await unlockVault(msg, {
         clearFillCapabilities,
         joinUrl,
         markActivity,
@@ -214,6 +221,11 @@ async function handle(msg, sender) {
         setVaultWriteIndicator,
         vaultSession,
       });
+      if (msg.type === MSG.UNLOCK) {
+        await connectionSync.onVaultUnlocked(msg.password).catch(() => {});
+      }
+      return result;
+    }
 
 
     case MSG.LOCK: {
@@ -228,12 +240,19 @@ async function handle(msg, sender) {
 
     case MSG.CREATE_VAULT: {
       requireExtensionUi(sender);
-      return queueVaultCreation(msg);
+      const result = await queueVaultCreation(msg);
+      if (!result?.locked) await connectionSync.onVaultUnlocked(msg.password).catch(() => {});
+      return result;
     }
 
     case MSG.CHANGE_MASTER_PASSWORD: {
       requireExtensionUi(sender);
-      return queueMasterPasswordChange(msg);
+      const result = await queueMasterPasswordChange(msg);
+      await connectionSync.onMasterPasswordChanged(
+        msg.newPassword || msg.currentPassword || '',
+        Boolean(result?.passwordChanged),
+      );
+      return result;
     }
 
     case MSG.GET_ENTRIES_FOR_DOMAIN: {
@@ -469,6 +488,16 @@ async function handle(msg, sender) {
       return { config: { ...cfg, webdavUser: auth?.user || cfg.webdavUser || '' } };
     }
 
+    case MSG.GET_CONNECTION_SYNC_STATUS: {
+      requireExtensionUi(sender);
+      return connectionSync.getConnectionSyncStatus();
+    }
+
+    case MSG.SET_CONNECTION_SYNC: {
+      requireExtensionUi(sender);
+      return settingsQueue.enqueue(() => connectionSync.setConnectionSyncEnabled(msg.enabled === true));
+    }
+
     case MSG.SAVE_CREDENTIAL:
       requireExtensionUi(sender);
       {
@@ -477,6 +506,7 @@ async function handle(msg, sender) {
         if (!user || !pass) throw new Error('WebDAV user and password are required');
         return settingsQueue.enqueue(async () => {
           await cred.saveCredential({ user, pass });
+          await connectionSync.refreshFromCurrentConfig();
           return { saved: true };
         });
       }
@@ -510,6 +540,7 @@ async function saveVaultSettings(config, vaultChanged, auth) {
   } else if (store.isLoaded()) {
     await markActivity();
   }
+  await connectionSync.refreshFromCurrentConfig();
   return { saved: true };
 }
 

@@ -44,6 +44,7 @@ import { DEFAULT_LANGUAGE, normalizeLanguage, setLanguage, tr } from '../src/lib
 import { generateKeePassKeyFile, keyFileNameFromVaultPath } from '../src/lib/keyfile-generator.js';
 import { readFileHandle, supportsPersistentFileHandles } from '../src/lib/local-keyfile-handle.js';
 import { assertReleaseTag } from '../scripts/release-version.mjs';
+import * as connectionSync from '../src/lib/connection-sync.js';
 import {
   boundedLocalKeyFileBase64,
   boundedString,
@@ -55,6 +56,7 @@ import { createSerializedTaskQueue } from '../src/background/serialized-task-que
 import { createVaultSessionState } from '../src/background/vault-session-state.js';
 import { buildRedactedDiagnostics } from '../src/lib/diagnostics.js';
 import { assertBrowserSafeKdf, assertKdbxFile } from '../src/background/unlock-controller.js';
+import * as connectionSyncController from '../src/background/connection-sync.js';
 import {
   createRuntimeMessenger,
   sendRuntimeData,
@@ -340,6 +342,7 @@ test('extension CSP permits packaged WebAssembly without permitting JavaScript e
   assert.match(csp, /'wasm-unsafe-eval'/);
   assert.doesNotMatch(csp, /(?<!wasm-)'unsafe-eval'/);
   assert.ok(manifest.permissions.includes('favicon'));
+  assert.equal(manifest.permissions.includes('activeTab'), false);
   assert.ok(manifest.host_permissions.includes('https://*/*'));
   assert.ok(manifest.host_permissions.includes('http://*/*'));
   assert.equal(manifest.optional_host_permissions, undefined);
@@ -509,10 +512,23 @@ test('locked popup stays quiet when ready and exposes one unlock action', () => 
     hasWebdavAuth: true,
     hasWebdavPermission: false,
   }).canUnlock, false);
+  assert.equal(lockedViewModel({
+    configured: false,
+    hasSyncedProfile: true,
+  }).canUnlock, true);
   assert.deepEqual(unlockInputModel({ locked: true, quickUnlockAvailable: true }), {
     label: 'KDBX master password (optional)',
     placeholder: 'Leave blank to use quick unlock',
     button: 'Unlock',
+  });
+  assert.deepEqual(unlockInputModel({
+    locked: true,
+    configured: false,
+    hasSyncedProfile: true,
+  }), {
+    label: 'KDBX master password',
+    placeholder: '',
+    button: 'Restore and unlock',
   });
 });
 
@@ -1205,6 +1221,149 @@ test('WebDAV credentials can stay session-only or migrate to persistent extensio
   assert.equal(session['passdav:session-cred'], undefined);
   assert.deepEqual(await credentials.getWebdavAuth(), { user: 'alice', pass: 'secret' });
 
+});
+
+test('Chrome Sync connection profiles encrypt WebDAV credentials before leaving the device', async () => {
+  const salt = connectionSync.createConnectionSyncSalt();
+  const kdf = { name: 'Argon2id', memoryKiB: 8 * 1024, iterations: 1, parallelism: 1 };
+  const profile = {
+    url: 'https://dav.example.com',
+    kdbxPath: 'passwords/vault.kdbx',
+    keyfilePath: 'passwords/vault.keyx',
+    webdavUser: 'alice',
+    webdavPass: 'webdav secret value',
+  };
+  const envelope = await connectionSync.encryptConnectionProfile(profile, 'vault master secret', {
+    salt,
+    kdf,
+    createdAt: '2026-12-29T00:00:00.000Z',
+    now: '2026-12-29T00:05:00.000Z',
+  });
+  const serialized = JSON.stringify(envelope);
+  assert.equal(serialized.includes(profile.url), false);
+  assert.equal(serialized.includes(profile.kdbxPath), false);
+  assert.equal(serialized.includes(profile.webdavUser), false);
+  assert.equal(serialized.includes(profile.webdavPass), false);
+  assert.equal(envelope.format, connectionSync.CONNECTION_SYNC_FORMAT);
+  assert.equal(envelope.version, connectionSync.CONNECTION_SYNC_VERSION);
+  assert.equal(envelope.kdf.memoryKiB, kdf.memoryKiB);
+  assert.equal(envelope.createdAt, '2026-12-29T00:00:00.000Z');
+  assert.equal(envelope.updatedAt, '2026-12-29T00:05:00.000Z');
+
+  assert.deepEqual(await connectionSync.decryptConnectionProfile(envelope, 'vault master secret'), profile);
+  await assert.rejects(
+    () => connectionSync.decryptConnectionProfile(envelope, 'wrong master secret'),
+    /Unable to decrypt the Chrome Sync connection profile/,
+  );
+
+  const material = await connectionSync.deriveConnectionSyncMaterial('vault master secret', salt, kdf);
+  const sealed = await connectionSync.sealConnectionProfile(profile, material, {
+    createdAt: envelope.createdAt,
+    now: '2026-12-29T00:10:00.000Z',
+  });
+  assert.equal(sealed.createdAt, envelope.createdAt);
+  assert.equal(sealed.updatedAt, '2026-12-29T00:10:00.000Z');
+  assert.deepEqual(await connectionSync.openConnectionProfile(sealed, material), profile);
+  connectionSync.wipeKey(material);
+  assert.equal(material.key.every((byte) => byte === 0), true);
+});
+
+test('Chrome Sync envelopes reject malformed data and unsafe KDF settings', async () => {
+  const salt = connectionSync.createConnectionSyncSalt();
+  const kdf = { name: 'Argon2id', memoryKiB: 8 * 1024, iterations: 1, parallelism: 1 };
+  const profile = {
+    url: 'https://dav.example.com',
+    kdbxPath: 'vault.kdbx',
+    keyfilePath: '',
+    webdavUser: 'alice',
+    webdavPass: 'secret',
+  };
+  const envelope = await connectionSync.encryptConnectionProfile(profile, 'master', { salt, kdf });
+  const material = await connectionSync.deriveConnectionSyncMaterial('master', salt, kdf);
+  const serialized = JSON.stringify(envelope);
+  const tampered = JSON.parse(serialized);
+  tampered.ciphertext = `${tampered.ciphertext.slice(0, -4)}AAAA`;
+  await assert.rejects(
+    () => connectionSync.openConnectionProfile(tampered, material),
+    /Unsupported|decrypt|operation|tag/i,
+  );
+  const tooExpensive = { ...structuredClone(envelope), kdf: { ...envelope.kdf, memoryKiB: 1024 * 1024 } };
+  await assert.rejects(
+    () => connectionSync.decryptConnectionProfile(tooExpensive, 'master'),
+    /out of range/i,
+  );
+  assert.equal(connectionSync.isConnectionSyncEnvelope({ ...envelope, format: 'other' }), false);
+  assert.throws(
+    () => connectionSync.normalizeConnectionProfile({ url: 'https://dav.example.com', kdbxPath: 'vault.kdbx' }),
+    /WebDAV user is required/,
+  );
+  assert.equal(connectionSync.isValidConnectionSyncSalt(salt), true);
+  assert.equal(connectionSync.isValidConnectionSyncSalt('not base64'), false);
+  connectionSync.wipeKey(material);
+});
+
+test('connection sync uploads ciphertext and restores a blank browser profile', async (t) => {
+  const originalChrome = globalThis.chrome;
+  const makeArea = (values) => ({
+    async get(key) {
+      if (Array.isArray(key)) return Object.fromEntries(key.map((item) => [item, values[item]]));
+      if (typeof key === 'string') return { [key]: values[key] };
+      return { ...values };
+    },
+    async set(items) { Object.assign(values, items); },
+    async remove(key) { delete values[key]; },
+  });
+  const installChrome = ({ local, sync, session }) => ({
+    storage: { local: makeArea(local), sync: makeArea(sync), session: makeArea(session) },
+    alarms: { create() {}, async clear() { return true; } },
+  });
+
+  const localA = {};
+  const syncArea = {};
+  const sessionA = {};
+  globalThis.chrome = installChrome({ local: localA, sync: syncArea, session: sessionA });
+  t.after(async () => {
+    connectionSyncController.clearActiveKey();
+    await credentials.clearCredential().catch(() => {});
+    globalThis.chrome = originalChrome;
+  });
+
+  const salt = connectionSync.createConnectionSyncSalt();
+  await credentials.saveConfig({
+    url: 'https://dav.example.com',
+    kdbxPath: 'vault.kdbx',
+    idleTimeoutSec: 900,
+    connectionSync: true,
+    connectionSyncSalt: salt,
+  }, { user: 'alice', pass: 'webdav secret' });
+  await connectionSyncController.onVaultUnlocked('master secret');
+  const envelope = syncArea[connectionSync.CONNECTION_SYNC_STORAGE_KEY];
+  assert.ok(envelope);
+  assert.equal(JSON.stringify(envelope).includes('webdav secret'), false);
+  assert.equal(JSON.stringify(envelope).includes('https://dav.example.com'), false);
+  assert.equal(envelope.kdf.salt, salt);
+  assert.equal((await connectionSyncController.getConnectionSyncStatus()).hasProfile, true);
+
+  await credentials.clearCredential();
+  const localB = {};
+  const syncB = { ...syncArea };
+  const sessionB = {};
+  globalThis.chrome = installChrome({ local: localB, sync: syncB, session: sessionB });
+  await assert.rejects(
+    () => connectionSyncController.restoreBeforeUnlock('wrong master secret'),
+    /Unable to decrypt the Chrome Sync connection profile/,
+  );
+  assert.equal(await connectionSyncController.restoreBeforeUnlock('master secret'), true);
+  const restored = await credentials.getConfig();
+  assert.equal(restored.url, 'https://dav.example.com');
+  assert.equal(restored.connectionSync, true);
+  assert.equal(restored.connectionSyncSalt, salt);
+  assert.deepEqual(await credentials.getWebdavAuth(), { user: 'alice', pass: 'webdav secret' });
+
+  const disabled = await connectionSyncController.setConnectionSyncEnabled(false);
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.hasProfile, false);
+  assert.equal(syncB[connectionSync.CONNECTION_SYNC_STORAGE_KEY], undefined);
 });
 
 test('encrypted Vault backups retain the newest five and support read/delete', async (t) => {

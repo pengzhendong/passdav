@@ -30,6 +30,8 @@ const DEFAULT_CONFIG = {
   credentialStorage: CREDENTIAL_STORAGE.LOCAL,
   idleTimeoutSec: DEFAULT_IDLE_TIMEOUT_SEC,
   language: DEFAULT_LANGUAGE,
+  connectionSync: false,
+  connectionSyncSalt: '',
 };
 
 function normalizeConfig(cfg = {}) {
@@ -52,8 +54,14 @@ function normalizeConfig(cfg = {}) {
       ? Math.min(Math.floor(timeout), 24 * 60 * 60)
       : DEFAULT_CONFIG.idleTimeoutSec,
     language: normalizeLanguage(cfg.language),
+    connectionSync: cfg.connectionSync === true,
+    connectionSyncSalt: isValidSyncSalt(cfg.connectionSyncSalt) ? cfg.connectionSyncSalt : '',
     ...(typeof cfg.webdavUser === 'string' ? { webdavUser: cfg.webdavUser.trim() } : {}),
   };
+}
+
+function isValidSyncSalt(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9+/]{22}==$/.test(value);
 }
 
 /** @returns {Promise<Config>} */

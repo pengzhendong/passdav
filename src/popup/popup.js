@@ -486,20 +486,25 @@ async function onUnlock(e) {
   try {
     // A very fast click can happen before the initial GET_STATE reply arrives.
     if (!stateReady && !(await refresh())) return;
-    if (!state.configured) {
+    const restoreFromSync = !state.configured && state.hasSyncedProfile;
+    if (!state.configured && !restoreFromSync) {
       showError('Open Settings and save the WebDAV Base URL and Vault path first.');
       return;
     }
-    if (state.hasWebdavPermission === false) {
+    if (!restoreFromSync && state.hasWebdavPermission === false) {
       showError('Grant PassDav access to the WebDAV server in Chrome extension settings.');
       return;
     }
-    if (!state.hasWebdavAuth) {
+    if (!restoreFromSync && !state.hasWebdavAuth) {
       showError('Open Cloud connection, enter the WebDAV user and password, then click Save connection.');
       return;
     }
     const password = $('#kdbx-pass').value;
-    const quickUnlockRequested = state.quickUnlockAvailable && password.length === 0;
+    if (restoreFromSync && password.length === 0) {
+      showError('Enter the Vault master password to restore the Chrome Sync connection profile.');
+      return;
+    }
+    const quickUnlockRequested = state.quickUnlockAvailable && password.length === 0 && !restoreFromSync;
     const localKeyFileBase64 = quickUnlockRequested ? '' : await readSelectedLocalKeyFile();
     showLockedNotice(quickUnlockRequested ? 'Unlocking saved session…' : 'Unlocking vault…');
     unlockRequestPending = true;

@@ -31,6 +31,8 @@ let generatedKeyFileName = '';
 let generatedKeyFileSource = '';
 let generatedKeyFileHandle = null;
 let rememberedUnlockKeyFileHandle = null;
+let connectionSyncStatus = null;
+let connectionSyncBusy = false;
 
 init();
 
@@ -72,11 +74,14 @@ async function init() {
   $('#discard-generated-keyfile').addEventListener('click', discardGeneratedKeyFile);
   $('#choose-unlock-keyfile').addEventListener('click', chooseRememberedUnlockKeyFile);
   $('#clear-unlock-keyfile').addEventListener('click', clearRememberedUnlockKeyFile);
+  $('#enable-connection-sync').addEventListener('click', enableConnectionSync);
+  $('#disable-connection-sync').addEventListener('click', disableConnectionSync);
+  window.addEventListener('focus', () => void refreshConnectionSyncStatus());
   await refreshRememberedUnlockKeyFile();
   if (focusUnlockKeyFile) {
     $('#choose-unlock-keyfile').focus();
   }
-  await refreshBackups();
+  await Promise.all([refreshBackups(), refreshConnectionSyncStatus()]);
 }
 
 async function chooseRememberedUnlockKeyFile() {
@@ -328,6 +333,7 @@ async function saveSettings(button) {
       show(result.cached
         ? 'Connection saved. The encrypted vault is ready to unlock.'
         : 'Connection saved. The vault will be downloaded again at unlock.');
+      await refreshConnectionSyncStatus();
       await refreshBackups();
     } else if (await persistSettings(patch)) {
       show('Settings saved.');
@@ -380,6 +386,7 @@ async function changeLanguage(event) {
     savedLanguage = setLanguage(language);
     localizeOptions();
     renderGeneratedKeyFile();
+    renderConnectionSync();
     if (latestHealthReport) renderHealthReport(latestHealthReport);
 
     await Promise.all([
@@ -427,6 +434,109 @@ async function persistSettings(patch) {
   }
   Object.assign(savedSettings, patch);
   return true;
+}
+
+async function refreshConnectionSyncStatus() {
+  const res = await send(MSG.GET_CONNECTION_SYNC_STATUS);
+  if (!res?.ok) {
+    connectionSyncStatus = null;
+    renderConnectionSync();
+    return;
+  }
+  connectionSyncStatus = res.data;
+  renderConnectionSync();
+}
+
+function renderConnectionSync() {
+  const status = connectionSyncStatus;
+  const badge = $('#connection-sync-badge');
+  const enable = $('#enable-connection-sync');
+  const disable = $('#disable-connection-sync');
+  const note = $('#connection-sync-status');
+  if (!status) {
+    badge.textContent = tr('Off');
+    badge.dataset.state = 'off';
+    enable.hidden = false;
+    enable.disabled = true;
+    disable.hidden = true;
+    note.textContent = tr('Unable to read Chrome Sync status.');
+    return;
+  }
+  const enabled = Boolean(status.enabled);
+  badge.textContent = tr(enabled ? 'On' : 'Off');
+  badge.dataset.state = enabled ? 'on' : 'off';
+  enable.hidden = enabled;
+  enable.disabled = connectionSyncBusy || !status.configured;
+  disable.hidden = !enabled;
+  disable.disabled = connectionSyncBusy;
+  let label;
+  let variables = {};
+  if (!enabled) {
+    if (!status.configured) label = 'Save a WebDAV connection first.';
+    else if (status.hasProfile) label = 'Chrome Sync is off. A synced copy is still available.';
+    else label = 'Sync is off.';
+  } else if (status.error) {
+    label = 'Chrome Sync failed: {error}';
+    variables = { error: status.error };
+  } else if (status.updatedAt) {
+    label = 'Last synced {time}.';
+    variables = { time: formatDateTime(status.updatedAt) };
+  } else {
+    label = 'Unlock the Vault with its master password to finish syncing.';
+  }
+  note.textContent = tr(label, variables);
+  note.dataset.state = enabled ? 'on' : 'off';
+}
+
+async function enableConnectionSync() {
+  if (connectionSyncBusy) return;
+  if (hasUnsavedSettings('connection')) {
+    show('Save the connection first, then turn on Chrome Sync.', 'error', 7000);
+    return;
+  }
+  if (!confirm(tr('Chrome Sync will store this encrypted profile in your Google account: WebDAV URL, Vault path, username, password, and remote key-file path. Your Vault master password and local key file are not uploaded. Continue?'))) {
+    return;
+  }
+  connectionSyncBusy = true;
+  renderConnectionSync();
+  try {
+    const res = await send(MSG.SET_CONNECTION_SYNC, { enabled: true });
+    if (!res?.ok) {
+      show(res?.error || 'Chrome Sync could not be turned on.', 'error', 8000);
+      return;
+    }
+    connectionSyncStatus = res.data;
+    const finished = connectionSyncStatus?.ready && connectionSyncStatus?.hasProfile;
+    show(
+      finished
+        ? 'Chrome Sync is on. The encrypted connection profile is synced.'
+        : 'Chrome Sync is on. Unlock the Vault with its master password to finish syncing.',
+      'success',
+      8000,
+    );
+  } finally {
+    connectionSyncBusy = false;
+    renderConnectionSync();
+  }
+}
+
+async function disableConnectionSync() {
+  if (connectionSyncBusy) return;
+  if (!confirm(tr('Turn off Chrome Sync and remove the encrypted connection profile from Chrome Sync?'))) return;
+  connectionSyncBusy = true;
+  renderConnectionSync();
+  try {
+    const res = await send(MSG.SET_CONNECTION_SYNC, { enabled: false });
+    if (!res?.ok) {
+      show(res?.error || 'Chrome Sync could not be turned off.', 'error', 8000);
+      return;
+    }
+    connectionSyncStatus = res.data;
+    show('Chrome Sync turned off.');
+  } finally {
+    connectionSyncBusy = false;
+    renderConnectionSync();
+  }
 }
 
 async function persistConnection({
@@ -532,6 +642,7 @@ async function createVault() {
       ? 'Database created and opened read-only because WebDAV returned no ETag.'
       : 'Database created, uploaded, and unlocked.';
     show(detail, res.data?.readOnly ? 'error' : 'success', 7000);
+    await refreshConnectionSyncStatus();
   } finally {
     $('#new-kdbx-pass').value = '';
     $('#confirm-kdbx-pass').value = '';
@@ -613,6 +724,7 @@ async function changeVaultCredentials(credentialChange) {
         : 'Key file added. The old encrypted Vault is in Backups. Select the new key file above, then unlock with your master password.'
     : 'Master password changed. The old encrypted Vault is in Backups. Unlock PassDav again with the new password.';
   show(success, 'success', 9000);
+  await refreshConnectionSyncStatus();
   await refreshBackups();
   return true;
 }

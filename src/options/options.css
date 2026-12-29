@@ -360,7 +360,7 @@ button {
   box-shadow: 0 1px 0 rgba(27, 31, 36, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.03);
   cursor: pointer;
 }
-button:not(.settings-tab):not(.backup-button):hover:not(:disabled) {
+button:not(.settings-tab):not(.backup-button):not(.quiet-button):hover:not(:disabled) {
   background: var(--accent-hover);
 }
 button:disabled {
@@ -597,6 +597,92 @@ button.recycle-restore {
   font-size: 10px;
   line-height: 1.35;
   margin: 0 0 10px;
+}
+.connection-sync-card {
+  margin-top: 16px;
+  padding: 14px 15px 12px;
+  background: linear-gradient(180deg, #fbfdfc 0%, #f7faf8 100%);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.connection-sync-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+.connection-sync-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+}
+.connection-sync-icon svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.connection-sync-copy {
+  flex: 1;
+  min-width: 0;
+}
+.connection-sync-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 1px 0 5px;
+}
+.connection-sync-heading h2 {
+  font-size: 13px;
+}
+.connection-sync-copy .hint {
+  margin: 0;
+  line-height: 1.45;
+}
+.sync-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0 7px;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+}
+.sync-badge[data-state="on"] {
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+.connection-sync-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 11px;
+}
+.connection-sync-actions button {
+  padding-block: 7px;
+}
+.connection-sync-status {
+  min-height: 16px;
+  margin: 9px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.connection-sync-status[data-state="on"] {
+  color: var(--accent-hover);
 }
 @media (max-width: 700px) {
   .settings-header {

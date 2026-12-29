@@ -9,6 +9,8 @@
     ·
     <a href="https://github.com/pengzhendong/passdav/releases">Releases</a>
     ·
+    <a href="docs/privacy.md">Privacy</a>
+    ·
     <a href="#security-model">Security model</a>
     ·
     <a href="#development">Development</a>
@@ -38,6 +40,7 @@ PassDav is a Chromium browser extension that opens a KeePass-compatible `.kdbx` 
 | **Sync defensively** | Conditional WebDAV writes, encrypted backups, serialized mutations, and conservative three-way conflict handling. |
 | **Work locally** | Reuse an encrypted cache, unlock read-only while offline, and generate passwords without a network request. |
 | **Stay KeePass-compatible** | KDBX 4, Argon2d/Argon2id, local or WebDAV key files, KeePassXC TOTP fields, attachments, and multiple URLs. |
+| **Portable connection** | Optional Chrome Sync carries an encrypted WebDAV connection profile to a new Chrome profile. |
 
 ## Highlights
 
@@ -82,6 +85,16 @@ Then load the generated `dist/` directory as an unpacked extension.
 
 You can also create a new password-only KDBX 4 database from the **Create database** tab. Add a local key file afterward under **Unlock and security → Change database protection** if you want two-factor database credentials.
 
+### Move to a new computer with Chrome Sync
+
+1. On the configured computer, unlock the Vault and open **Settings → Cloud connection**.
+2. Under **Chrome Sync**, select **Enable Chrome Sync**. The encrypted profile is uploaded immediately when the Vault is unlocked, otherwise at the next full master-password unlock.
+3. On the new computer, sign in to Chrome with the same account and keep extension synchronization enabled. Open the PassDav popup and enter the Vault master password. PassDav decrypts the synced connection profile, restores the WebDAV connection, and unlocks the Vault.
+
+Only the WebDAV URL, Vault path, WebDAV user and password, and the remote key-file path are included. The master password, local key file, language, and idle timeout are not. The profile is encrypted locally with Argon2id and AES-GCM before it is written to `chrome.storage.sync`. **Turn off** removes the synced copy. WebDAV credentials restored on a new computer are saved in that browser profile. A local key file still has to be selected on the new computer.
+
+Chrome Sync follows the extension ID, so use the Chrome Web Store build (or another build with the same ID) on both computers. Quick Unlock cannot derive the sync key; the first upload and a new-computer restore need the full master password.
+
 ## Security model
 
 PassDav is designed to minimize how far secrets travel inside the extension:
@@ -93,6 +106,7 @@ PassDav is designed to minimize how far secrets travel inside the extension:
 - Local cache and backups contain encrypted KDBX bytes, not decrypted entries.
 - WebDAV writes require HTTPS and ETags. Failed writes discard dirty in-memory state instead of reporting a false success.
 - Remembered local key files use Chrome's revocable file handle; PassDav does not copy their contents into extension storage.
+- Optional Chrome Sync stores only an Argon2id + AES-GCM encrypted connection profile in `chrome.storage.sync`; the master password and key file are never uploaded.
 - Diagnostics are redacted and exclude connection addresses, usernames, passwords, entries, UUIDs, and key-file data.
 
 This is still a browser-side Vault client. A compromised browser or extension environment can access secrets while the Vault is unlocked. KeePassXC-Browser's desktop application plus native messaging provides stronger process isolation for high-risk environments.

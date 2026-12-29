@@ -13,7 +13,7 @@ export default {
   content_security_policy: {
     extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
   },
-  permissions: ['storage', 'alarms', 'activeTab', 'scripting', 'favicon'],
+  permissions: ['storage', 'alarms', 'scripting', 'favicon'],
   // Match KeePassXC-Browser's page model: field detection is available as soon
   // as an HTTP(S) page loads. Secrets remain behind service-worker validation.
   host_permissions: ['https://*/*', 'http://*/*'],

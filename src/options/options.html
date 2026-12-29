@@ -41,6 +41,25 @@
               </div>
               <label><span>Save WebDAV credentials</span><select id="credentialStorage"><option value="local">Persist in this browser profile (default)</option><option value="session">This browser session</option></select></label>
               <p class="hint">Session credentials are cleared when Chrome exits or the extension reloads.</p>
+              <section class="connection-sync-card" aria-labelledby="connection-sync-title">
+                <div class="connection-sync-main">
+                  <span class="connection-sync-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M20 17.5A4.5 4.5 0 0 0 17.5 9h-.6A7 7 0 0 0 4.3 11.4 5 5 0 0 0 6 21h12a4 4 0 0 0 2-3.5Z"/><path d="m9 15 2 2 4-4"/></svg>
+                  </span>
+                  <div class="connection-sync-copy">
+                    <div class="connection-sync-heading">
+                      <h2 id="connection-sync-title">Chrome Sync</h2>
+                      <span id="connection-sync-badge" class="sync-badge" data-state="off">Off</span>
+                    </div>
+                    <p class="hint">Syncs the WebDAV URL, Vault path, username, password, and remote key-file path through Chrome Sync. The profile is encrypted locally with your Vault master password before upload; the master password and local key file never leave this device.</p>
+                  </div>
+                </div>
+                <div class="connection-sync-actions">
+                  <button id="enable-connection-sync" class="compact-button" type="button" disabled>Enable Chrome Sync</button>
+                  <button id="disable-connection-sync" class="quiet-button" type="button" hidden>Turn off</button>
+                </div>
+                <p id="connection-sync-status" class="hint connection-sync-status" role="status" aria-live="polite"></p>
+              </section>
             </div>
 
             <div class="section-actions panel-footer">
