@@ -1136,10 +1136,8 @@ export default function OptionsApp() {
                 </button>
               ))}
             </nav>
-          </Paper>
-
-          <div className="settings-content">
-            <Group justify="flex-end" align="center" wrap="wrap" gap="sm" className="settings-content-header">
+            <div className="sidebar-footer">
+              <Text size="xs" c="dimmed" fw={600}>{tr('Language')}</Text>
               <NativeSelect
                 id="language"
                 aria-label={tr('Language')}
@@ -1152,11 +1150,12 @@ export default function OptionsApp() {
                 onChange={changeLanguage}
                 disabled={languageBusy || !configLoaded}
                 size="xs"
-                w={112}
                 className="language-select"
               />
-            </Group>
+            </div>
+          </Paper>
 
+          <div className="settings-content">
             <Paper withBorder radius="xl" shadow="sm" className="settings-panel">
         <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden={activeTab !== 'settings'}>
           <form
