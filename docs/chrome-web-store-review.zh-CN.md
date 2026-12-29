@@ -10,6 +10,17 @@
 - [Provide test instructions](https://developer.chrome.com/docs/webstore/cws-dashboard-test-instructions)
 - [Supplying images](https://developer.chrome.com/docs/webstore/images)
 
+## 当前状态（2026-12-29）
+
+- GitHub 仓库已设为公开：<https://github.com/pengzhendong/passdav>。
+- `v0.2.0` 已发布：<https://github.com/pengzhendong/passdav/releases/tag/v0.2.0>。
+- 隐私政策已通过 GitHub Pages 托管：
+  - 英文：<https://pengzhendong.github.io/passdav/privacy.html>
+  - 中文：<https://pengzhendong.github.io/passdav/privacy.zh-CN.html>
+- Chrome Web Store 草稿已上传 `PassDav-v0.2.0.zip`，并填写商品详情、单一用途、权限理由、数据使用披露、隐私政策 URL、商店图标和 5 张 1280×800 截图。
+- 分发范围已设为 **公开（Public）/ 所有地区**。
+- 提交前仍需发布者在控制台的 **测试说明** 页面填写审核测试信息。控制台将测试信息拆为「用户名」「密码」「其他说明」；「其他说明」上限 500 字符。
+
 ## 一、提交前必须补齐的材料
 
 以下事项不在代码里，但会直接影响审核或后续合规。
@@ -17,8 +28,7 @@
 ### 1. 公开可访问的隐私政策 URL
 
 - [privacy.md](./privacy.md) 和 [privacy.zh-CN.md](./privacy.zh-CN.md) 已经准备好。
-- 当前仓库是私有的，**不能把私有仓库里的文件地址填进 Chrome Web Store 控制台**。审核员需要在不登录你的账号的情况下也能打开。
-- 可将隐私政策发布到公开的 GitHub Pages、个人网站或其他公开页面，并在无痕窗口确认可以访问。
+- 仓库已经公开，隐私政策已发布到 GitHub Pages，并确认审核员无需登录即可打开上面的 URL。
 - 控制台中的隐私政策 URL 必须和扩展实际行为一致。
 
 ### 2. 审核员可用的 WebDAV 测试环境
@@ -27,8 +37,8 @@ PassDav 没有账号系统，但核心功能需要 WebDAV 和 KDBX 密码库。�
 
 - 准备一个专用的 HTTPS WebDAV 地址，以及一份只包含虚构数据的测试 KDBX 密码库。
 - 使用专用、可长期使用的测试 WebDAV 凭据和测试主密码，**不要使用真实密码库或真实账号**。
-- 把 URL、Vault 路径、WebDAV 用户名/密码、KDBX 主密码和测试步骤填在控制台的 **Test instructions** 字段，不要写进公开的商店描述。
-- 如果 Vault 使用密钥文件，也提供一份虚构的测试密钥文件及获取方式。
+- 把 URL、Vault 路径、WebDAV 用户名/密码、KDBX 主密码和测试步骤填在控制台的 **测试说明** 页面，不要写进公开的商店描述。
+- 建议测试密码库只使用主密码；如果使用本地密钥文件，也提供一份虚构的测试密钥文件及获取方式。
 - 测试步骤模板：
 
 ```text
@@ -128,13 +138,11 @@ Chrome Sync 默认关闭，开启时界面会明确说明：
 ## 四、仍需你决定或承担的产品风险
 
 1. **所有 HTTP(S) 页面的 host permission**：密码管理器通常需要全站权限来检测表单，但这会触发最宽的安装警告，也可能被要求解释为什么包含 `http://*/*`。如果只支持 HTTPS（以及 localhost），可以减少风险，但会失去 HTTP 页面填充能力。当前保留全站权限，理由是核心功能需要；审核时应在权限理由中明确说明。
-2. **私有仓库与上架材料**：公开隐私政策 URL、公开源码/对应源码、公开测试 WebDAV 环境都需要你决定并准备；代码无法替你发布这些外部内容。
+2. **公开源码与上架材料**：仓库和隐私政策 URL 已经公开；审核测试 WebDAV 环境仍需发布者准备并在控制台的测试说明中填写。
 3. **密钥文件的同步边界**：本地密钥文件不会同步，新电脑需要手动选择；当前 Chrome Sync 配置只用主密码加密连接配置，不使用密钥文件作为额外加密因子。UI 和隐私政策已披露主密码/密钥文件不上传。
 
 ## 五、建议的提交顺序
 
-1. 完成测试 WebDAV 环境、公开隐私政策 URL、公开源码/源码获取页面。
-2. 提升版本号，`npm run check`、`npm run package`，检查 ZIP 与截图尺寸。
-3. 在 CWS 控制台上传 ZIP，填写 Single purpose、权限理由、Data usage、隐私政策 URL 和 Test instructions。
-4. 选择 **Unlisted**（如果只给自己或通过链接分发）或 **Private**（指定测试账号），提交审核。
-5. 审核通过后，在新电脑/新 Chrome 配置里验证商店安装、Chrome 同步恢复和自动更新。
+1. 完成测试 WebDAV 环境，并在 CWS 控制台的 **测试说明** 页面填写、保存审核测试信息。
+2. 在商品详情、隐私权、分发和图片都已保存且「我为何无法提交？」没有缺项后，点击 **提请审核**。
+3. 审核通过后，在新电脑/新 Chrome 配置里验证商店安装、Chrome 同步恢复和自动更新。
